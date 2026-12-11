@@ -30,11 +30,11 @@ export const OBST = [
   [-5.6, -4.8, 13.0, 15.6],     // local console
   [-5.6, -3.4, 16.4, 18],       // battery racks
   [-5.6, -3.35, 6.6, 7.9],      // tool cart
-  [-5.6, -4.8, 11.7, 12.6],     // tool chest
+  [-5.6, -4.8, 12.2, 13.0],     // tool chest
   [4.45, 5.6, 12.4, 13.6],      // shelf rack
-  [4.2, 5.6, 8.2, 9.4],         // crates
+  [4.2, 5.6, 8.2, 9.5],         // crates
   [-2.5, -0.5, 16.7, 18],       // supply crate
-  [0.8, 1.9, 17.1, 18],         // gas bottles
+  [1.1, 2.3, 17.1, 18],         // gas bottles
   [-4.2, -2.8, 5.9, 6.75],      // utility cabinet port
   [2.8, 3.7, 5.9, 6.75],        // utility cabinet stbd
 ];
@@ -168,6 +168,7 @@ export class Ship {
   // place a scanned prop (Poly Haven, CC0); loads in the background, primitives stay out of the way meanwhile
   prop(name, x, y, z, ry = 0, scale = 1, parent = this.interior) {
     const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; g.scale.setScalar(scale); parent.add(g);
+    g.name = 'prop:' + name; (this.props || (this.props = [])).push(g);
     loadGLTF('p_' + name).then(gl => {
       const m = gl.scene.clone();
       m.traverse(o => {
@@ -365,8 +366,8 @@ export class Ship {
     this.strip(1.5, 0.03, 0.04, -3.65, 2.04, -0.9, M.stripWarm);
     this.light('commons', 0xffc890, 2.2, 3.8, -3.4, 1.9, 0.3);
     // personal desk + terminal
-    this.prop('desk', -3.98, 0, -3.55, Math.PI / 2, 1.0);
-    this.prop('lamp', -4.2, 0.79, -2.85, Math.PI * 0.75, 0.85);
+    this.prop('desk', -3.94, 0, -3.55, Math.PI / 2, 1.0);
+    this.prop('lamp', -4.16, 0.86, -2.85, Math.PI * 0.75, 0.85);
     this.termScreen = this.screen(0.9, 0.55, -4.38, 1.25, -3.55, Math.PI / 2, 0, [480, 300]);
     this.interact('terminal', -3.9, 1.1, -3.55, 1.0, 1.0, 1.6, { label: 'Read messages' });
     this.cyl(0.045, 0.04, 0.1, -3.75, 0.84, -3.15, M.accent, 16); // mug
@@ -525,14 +526,14 @@ export class Ship {
     this.interact('crank', 3.0, 1.3, 17.3, 1.0, 1.2, 0.6, { label: 'Crank radiator wing', hold: 6 });
     // scanned props: the room should feel worked in
     this.prop('toolcart', -4.45, 0, 7.25, Math.PI / 2, 1.0);
-    this.prop('toolchest', -5.15, 0, 12.15, Math.PI / 2, 1.0);
-    this.prop('powerbox', -5.25, 1.55, 12.15, Math.PI / 2, 1.0);
+    this.prop('toolchest', -5.1, 0, 12.6, Math.PI / 2, 1.0);
+    this.prop('powerbox', -5.2, 1.55, 12.6, Math.PI / 2, 1.0);
     this.prop('rack', 5.0, 0, 13.0, -Math.PI / 2, 1.0);
     this.prop('crate', 4.95, 0, 8.55, -Math.PI / 2 + 0.1, 1.2); this.prop('crate', 4.95, 0.31, 8.6, -Math.PI / 2 - 0.08, 1.2);
-    this.prop('bin', 4.75, 0, 9.05, -Math.PI / 2 - 0.25, 1.0);
-    this.prop('milcrate', -1.5, 0, 17.35, Math.PI, 1.0);
-    this.prop('lpg', 1.6, 0, 17.6, 0.4, 1.0); this.prop('lpg', 1.12, 0, 17.5, 2.1, 1.0);
-    this.prop('pipes', 0.5, 0.15, 17.82, Math.PI, 1.0);
+    this.prop('bin', 4.75, 0, 9.14, -Math.PI / 2 - 0.25, 1.0);
+    this.prop('milcrate', -1.5, 0, 17.22, Math.PI, 1.0);
+    this.prop('lpg', 2.02, 0, 17.6, 0.4, 1.0); this.prop('lpg', 1.42, 0, 17.5, 2.1, 1.0);
+    this.prop('pipes', 0.2, 1.0, 17.78, Math.PI, 1.0);
     this.prop('ubox2', -3.5, 0, 6.28, 0, 1.0); this.prop('ubox1', 3.25, 0, 6.28, 0, 1.0);
     this.prop('duct', -4.35, 3.55, 11.2, Math.PI / 2, 0.55); this.prop('duct', -4.35, 3.55, 13.5, Math.PI / 2, 0.55);
     // lights: cool fill + red emergency
@@ -636,19 +637,6 @@ export class Ship {
     }
     // greebles: small plates, vents and boxes on the hull
     {
-      const gm = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), pbr('PaintedMetal012', { color: 0x9c9a96, repeat: 0.5, roughness: 0.9, metalness: 0.4, envMap: this.envMap, envMapIntensity: 0.4 }), 140);
-      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3();
-      let n = 0;
-      const rnd = (a, b) => a + Math.random() * (b - a);
-      for (let i = 0; i < 140; i++) {
-        const face = Math.random();
-        if (face < 0.45) p.set(rnd(-4.8, 4.8), 5.45, rnd(-13, 17.5));         // top
-        else if (face < 0.75) p.set(Math.random() < 0.5 ? -6.85 : 6.85, rnd(-0.2, 4.4), rnd(-12, 17.5)); // sides
-        else p.set(rnd(-4.5, 4.5), -1.45, rnd(-12, 17.5));                     // belly
-        if (Math.abs(p.x) > 6) sc.set(rnd(0.1, 0.25), rnd(0.3, 1.0), rnd(0.4, 2.4)); else sc.set(rnd(0.3, 1.6), rnd(0.08, 0.25), rnd(0.4, 2.6));
-        m.compose(p, q, sc); gm.setMatrixAt(n++, m);
-      }
-      E.add(gm);
       // side pods along the engineering section
       for (const sx of [-1, 1]) {
         const pod = new THREE.Mesh(new THREE.CapsuleGeometry(1.1, 9, 6, 16), hull); pod.rotation.x = Math.PI / 2; pod.position.set(sx * 7.6, 0.4, 3); E.add(pod);
@@ -664,11 +652,42 @@ export class Ship {
     const nl = (c, x, y, z, mode) => { const m = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), new THREE.MeshBasicMaterial({ color: c.clone() })); m.position.set(x, y, z); E.add(m); this.extLights.push({ m, c, mode }); };
     nl(new THREE.Color(9, 0.4, 0.3), -6.95, 2.2, -10, 0); nl(new THREE.Color(0.3, 9, 1), 6.95, 2.2, -10, 0);
     nl(new THREE.Color(12, 12, 12), 0, 6.1, 12, 1); nl(new THREE.Color(12, 12, 12), 0, -1.3, -6, 1);
+    this._greebles(E, [main, engS, neck, plume, ...this.rcs.map(r => r.puff)]);
     // floodlights on hull
     E.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; } });
     E.visible = false;
   }
 
+  // small plates and vents on the hull's flat faces: seeded (same ship every load), seated flush on the
+  // surface, and never touching windows, lettering, lights, other fittings or each other
+  _greebles(E, ignore) {
+    let seed = 41; const rnd = (a, b) => { seed = (seed * 16807) % 2147483647; return a + (seed / 2147483647) * (b - a); };
+    E.updateMatrixWorld(true);
+    const skip = new Set(ignore);
+    const blockers = [];
+    E.traverse(o => { if (o.isMesh && !skip.has(o)) blockers.push(new THREE.Box3().setFromObject(o).expandByScalar(0.08)); });
+    // the station's docking collar lands on the spine at z≈2
+    blockers.push(new THREE.Box3(new THREE.Vector3(-2.8, 5, -0.8), new THREE.Vector3(2.8, 9, 4.8)));
+    const placed = [], m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), b = new THREE.Box3();
+    for (let tries = 0; tries < 4000 && placed.length < 140; tries++) {
+      const face = rnd(0, 1), fore = rnd(0, 1) < 0.55;
+      const z0 = fore ? -12.6 : 5.9, z1 = fore ? 3.5 : 18.0;   // flat runs of the main hull and engineering section
+      const top = fore ? 5.5 : 5.9, side = fore ? 6.6 : 7.0, half = fore ? 4.2 : 4.4, yLo = fore ? 0.95 : 1.15, yHi = fore ? 3.05 : 3.25;
+      if (face < 0.75 && face >= 0.45) sc.set(rnd(0.1, 0.25), rnd(0.3, 0.9), rnd(0.4, 2.4)); else sc.set(rnd(0.3, 1.6), rnd(0.08, 0.25), rnd(0.4, 2.6));
+      const z = rnd(z0 + sc.z / 2, z1 - sc.z / 2);
+      if (face < 0.45) p.set(rnd(-half + sc.x / 2, half - sc.x / 2), top + sc.y / 2 - 0.02, z);
+      else if (face < 0.75) p.set((rnd(0, 1) < 0.5 ? -1 : 1) * (side + sc.x / 2 - 0.02), rnd(yLo + sc.y / 2, yHi - sc.y / 2), z);
+      else p.set(rnd(-half + sc.x / 2, half - sc.x / 2), -1.5 - sc.y / 2 + 0.02, z);
+      if (z1 - z0 < sc.z || yHi - yLo < sc.y) continue;
+      b.setFromCenterAndSize(p, sc);
+      if (blockers.some(k => k.intersectsBox(b)) || placed.some(k => k.intersectsBox(b))) continue;
+      placed.push(b.clone().expandByScalar(0.12));
+      m.compose(p, q, sc); placed.m = placed.m || []; placed.m.push(m.clone());
+    }
+    const gm = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), pbr('PaintedMetal012', { color: 0x9c9a96, repeat: 0.5, roughness: 0.9, metalness: 0.4, envMap: this.envMap, envMapIntensity: 0.4 }), placed.length);
+    (placed.m || []).forEach((mm, i) => gm.setMatrixAt(i, mm));
+    E.add(gm);
+  }
   puffRCS(idx) { const r = this.rcs[idx % this.rcs.length]; r.life = 1; }
 
   // ---------------------------------------------------------------- per frame

@@ -347,7 +347,7 @@ export class World {
     const armMat = pbr('Metal032', { color: 0x9aa0a6, roughness: 0.8, envMap: this.hwEnv, envMapIntensity: 0.6 });
     const arm = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 76, 16), armMat); arm.rotation.z = Math.PI / 2; arm.position.set(56, 7.5, -176); st.add(arm);
     for (let k = 0; k < 6; k++) { const r = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 1.2, 16), dark); r.rotation.z = Math.PI / 2; r.position.set(26 + k * 12, 7.5, -176); st.add(r); }
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.6, 5, 24), metal); collar.position.set(94, 5.4, -176); st.add(collar);
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.6, 5, 24), metal); collar.position.set(94, 6.25, -176); st.add(collar);
     // dock point: the Wren sits beside the arm, nose along station -z
     this.dockLocal = new THREE.Vector3(94, -2.2, -180 + 2);
     // lights
@@ -392,26 +392,45 @@ export class World {
     this.debris = [];
     const center = POS.seamCenter, rc = Math.hypot(center.x, center.z), ac = Math.atan2(center.z, center.x);
     const per = 1100;
+    // place every rock first, rejecting any spot that would touch a rock already placed (bounding spheres, grid hash)
+    const cell = 140, grid = new Map(), key = (x, y, z) => x + ',' + y + ',' + z;
+    const fits = (p, r) => {
+      const cx = Math.floor(p.x / cell), cy = Math.floor(p.y / cell), cz = Math.floor(p.z / cell);
+      for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) {
+        const list = grid.get(key(cx + i, cy + j, cz + k)); if (!list) continue;
+        for (const o of list) if (o.p.distanceTo(p) < o.r + r + 0.5) return false;
+      }
+      return true;
+    };
+    const all = [];
+    for (let tries = 0; all.length < per * 3 && tries < per * 30; tries++) {
+      let dr;
+      const roll = Math.random();
+      if (roll < 0.1) dr = (Math.random() - 0.5) * 380;          // inside the gap
+      else dr = (Math.random() < 0.5 ? -1 : 1) * (200 + Math.pow(Math.random(), 0.7) * 1500);
+      const da = (Math.random() - 0.5) * 2600 / rc;
+      const r = rc + dr, a = ac + da;
+      const y = (Math.random() - 0.5) * (Math.abs(dr) < 200 ? 140 : 60) * (Math.random() < 0.2 ? 3 : 1);
+      const p = new THREE.Vector3(Math.cos(a) * r, y, Math.sin(a) * r);
+      const big = Math.random() < 0.04;
+      const sc = big ? 18 + Math.random() * 30 : 0.6 + Math.pow(Math.random(), 3) * 12;
+      const s = new THREE.Vector3(sc, sc * (0.7 + Math.random() * 0.5), sc);
+      const rad = 1.2 * Math.max(s.x, s.y, s.z);   // rock meshes are normalised to radius 1.15
+      if (!fits(p, rad)) continue;
+      // cells are 140 m; two of the biggest rocks touch within ~139 m, so the neighbouring cells cover every contact
+      const k = key(Math.floor(p.x / cell), Math.floor(p.y / cell), Math.floor(p.z / cell));
+      (grid.get(k) || grid.set(k, []).get(k)).push({ p, r: rad });
+      all.push({ p, s, q: new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.random() * 6, Math.random() * 6, Math.random() * 6)) });
+    }
     for (let v = 0; v < 3; v++) {
-      const im = new THREE.InstancedMesh(variants[v], mat, per);
-      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
+      const mine = all.filter((_, i) => i % 3 === v);
+      const im = new THREE.InstancedMesh(variants[v], mat, mine.length);
+      const m = new THREE.Matrix4();
       const data = [];
-      for (let i = 0; i < per; i++) {
-        // radial position: dense on both sides of the gap, sparse inside it
-        let dr;
-        const roll = Math.random();
-        if (roll < 0.1) dr = (Math.random() - 0.5) * 380;          // inside the gap
-        else dr = (Math.random() < 0.5 ? -1 : 1) * (200 + Math.pow(Math.random(), 0.7) * 1500);
-        const da = (Math.random() - 0.5) * 2600 / rc;
-        const r = rc + dr, a = ac + da;
-        const y = (Math.random() - 0.5) * (Math.abs(dr) < 200 ? 140 : 60) * (Math.random() < 0.2 ? 3 : 1);
-        p.set(Math.cos(a) * r, y, Math.sin(a) * r);
-        const big = Math.random() < 0.04;
-        const sc = big ? 18 + Math.random() * 30 : 0.6 + Math.pow(Math.random(), 3) * 12;
-        s.set(sc, sc * (0.7 + Math.random() * 0.5), sc);
-        q.setFromEuler(new THREE.Euler(Math.random() * 6, Math.random() * 6, Math.random() * 6));
+      for (let i = 0; i < mine.length; i++) {
+        const { p, s, q } = mine[i];
         m.compose(p, q, s); im.setMatrixAt(i, m);
-        data.push({ p: p.clone(), q: q.clone(), s: s.clone(), w: new THREE.Vector3().randomDirection().multiplyScalar(0.05 + Math.random() * 0.2) });
+        data.push({ p, q, s, w: new THREE.Vector3().randomDirection().multiplyScalar(0.05 + Math.random() * 0.2) });
       }
       im.frustumCulled = false;
       im.userData.data = data;
