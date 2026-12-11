@@ -58,7 +58,7 @@ export class Ship {
     this._materials(renderer);
     this._bridge(); this._commons(); this._corridor(); this._engineering();
     this._exterior();
-    swapEnv(renderer, 'assets/hdri/aircraft_workshop_01_1k.hdr', this.envMap, [this.interior, this.exterior], env => { this.envMap = env; });
+    swapEnv(renderer, 'aircraft_workshop_01_1k', this.envMap, [this.interior, this.exterior], env => { this.envMap = env; });
     this.interior.traverse(o => { if (o.isMesh && !o.userData.noShadow) { o.castShadow = true; o.receiveShadow = true; } });
   }
 

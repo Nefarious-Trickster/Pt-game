@@ -1,11 +1,16 @@
 import * as THREE from 'three';
 import { NOISE, RING, LOGV_PARS, LOGV, LOGF_PARS, LOGF } from './shaders.js';
-import { pbr, swapEnv } from './materials.js';
+import { pbr, swapEnv, loadBin } from './materials.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-const gltf = new GLTFLoader(); gltf.setMeshoptDecoder(MeshoptDecoder);
+const gltf = new GLTFLoader();
+// textures embedded in the model load through <img> + blob: URLs (allowed by the host's CSP) rather than fetch()
+const loadModel = (name, cb) => loadBin(name).then(buf => {
+  const cib = globalThis.createImageBitmap;
+  globalThis.createImageBitmap = undefined;
+  try { gltf.parse(buf, '', cb, e => console.warn(name, e)); } finally { globalThis.createImageBitmap = cib; }
+}).catch(e => console.warn(name, e));
 // fit a loaded model: centre it, scale to a target length on its longest axis
 function prepModel(root, envMap, envI = 0.35) {
   root.traverse(o => {
@@ -64,7 +69,7 @@ export class World {
     this._buildStructure();
     this._buildBuoy();
     this._buildDust();
-    swapEnv(renderer, 'assets/hdri/studio_small_09_1k.hdr', this.hwEnv, [this.root], env => { this.hwEnv = env; });
+    swapEnv(renderer, 'studio_small_09_1k', this.hwEnv, [this.root], env => { this.hwEnv = env; });
     // sunlight (direction updated every frame in ship space)
     this.sun = new THREE.DirectionalLight(0xfff1de, 2.7);
     // cinematic fill for exterior shots (driven by the game)
@@ -337,7 +342,7 @@ export class World {
     this.hab = new THREE.Group(); st.add(this.hab); this.hab2 = new THREE.Group(); st.add(this.hab2);
     // Halvard station: NASA's Gateway (PPE + HALO + ESPRIT + modules), scaled up
     this.gatewayPos = new THREE.Vector3(-20, -10, -100);
-    gltf.load('assets/models/gateway.glb', g => {
+    loadModel('gateway', g => {
       const m = prepModel(g.scene, this.hwEnv, 0.5);
       m.scale.setScalar(6);
       m.rotation.set(0, Math.PI / 2, 0);
@@ -481,7 +486,7 @@ export class World {
     b.lookAt(POS.ysFar);
     // relay: NASA TDRS model, dishes turned to face +z (the direction it should be listening)
     const solar = pbr('SolarPanel002', { repeat: [6, 2], roughness: 0.6, envMap: this.hwEnv, envMapIntensity: 0.6 });
-    gltf.load('assets/models/tdrs.glb', g => {
+    loadModel('tdrs', g => {
       const m = prepModel(g.scene, this.hwEnv, 0.5);
       m.traverse(o => { if (o.isMesh && o.material.color && o.material.color.b > o.material.color.r * 1.3) o.material = solar; });
       m.scale.setScalar(40); m.rotation.x = Math.PI / 2;

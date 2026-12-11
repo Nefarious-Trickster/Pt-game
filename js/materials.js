@@ -45,8 +45,19 @@ export function pbr(id, o = {}) {
 }
 
 // Poly Haven HDRI (CC0) -> prefiltered env map; swaps it onto every material under `roots` that used `oldEnv`
-export function swapEnv(renderer, url, oldEnv, roots, onDone) {
-  new RGBELoader().load(url, hdr => {
+// binary assets ship as base64 JS modules (the host serves no .glb/.hdr)
+export async function loadBin(name) {
+  const mod = await import(`../assets/bin/${name}.js`);
+  const s = atob(mod.default), n = s.length, u = new Uint8Array(n);
+  for (let i = 0; i < n; i++) u[i] = s.charCodeAt(i);
+  return u.buffer;
+}
+export function swapEnv(renderer, name, oldEnv, roots, onDone) {
+  loadBin(name).then(buf => {
+    const d = new RGBELoader().parse(buf);
+    const hdr = new THREE.DataTexture(d.data, d.width, d.height, THREE.RGBAFormat, d.type);
+    hdr.colorSpace = THREE.LinearSRGBColorSpace; hdr.flipY = true;
+    hdr.minFilter = hdr.magFilter = THREE.LinearFilter; hdr.generateMipmaps = false; hdr.needsUpdate = true;
     hdr.mapping = THREE.EquirectangularReflectionMapping;
     const pm = new THREE.PMREMGenerator(renderer);
     const env = pm.fromEquirectangular(hdr).texture;
@@ -56,5 +67,5 @@ export function swapEnv(renderer, url, oldEnv, roots, onDone) {
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) if (m.envMap === oldEnv) { m.envMap = env; m.needsUpdate = true; }
     });
     onDone && onDone(env);
-  });
+  }).catch(e => console.warn('env', e));
 }
