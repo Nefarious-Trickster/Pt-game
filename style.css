@@ -131,7 +131,7 @@ button{font-family:var(--mono);cursor:pointer}
 
 /* ---------- start / pause / gameover ---------- */
 #start{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 60%,rgba(20,26,30,.0),rgba(0,0,0,.6) 70%);transition:opacity 2.5s}
-#start.out{opacity:0;pointer-events:none}
+#start.out{opacity:0;pointer-events:none}#start.out *{pointer-events:none!important}
 .s-inner{text-align:center}
 .s-title{font-family:var(--serif);font-weight:300;font-size:min(8vw,118px);letter-spacing:.42em;padding-left:.42em;color:#f1ece2;text-shadow:0 0 60px rgba(255,210,160,.25)}
 .s-sub{font-family:var(--serif);font-style:italic;font-size:22px;letter-spacing:.14em;color:#b9b2a5;margin-top:4px}

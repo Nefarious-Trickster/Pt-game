@@ -526,9 +526,13 @@ game.story.titleScreen();
   $('#s-load').textContent = '';
   $('#s-go').classList.add('ready');
 });
-$('#s-go').addEventListener('click', () => {
+$('#s-go').addEventListener('click', e => {
+  if (game.started) return; // only ever starts once
+  const btn = e.currentTarget;
+  btn.disabled = true; btn.blur(); // no focus left behind for Space/Enter to re-trigger
   game.audio.init(); game.audio.resume();
   $('#start').classList.add('out');
+  setTimeout(() => { $('#start').style.display = 'none'; }, 2600); // gone once the fade ends
   game.started = true;
   const skip = params.get('chapter') || params.get('step');
   game.story.begin(skip);
