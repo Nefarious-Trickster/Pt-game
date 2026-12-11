@@ -74,7 +74,8 @@ class Game {
     this.commsQuality = 100;
 
     const renderer = this.renderer = new THREE.WebGLRenderer({ antialias: false, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
-    renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+    this.resCap = Math.min(1.5, devicePixelRatio);
+    renderer.setPixelRatio(Math.min(1, this.resCap));
     renderer.setSize(innerWidth, innerHeight);
     renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.0;
     renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -133,8 +134,8 @@ class Game {
   }
   setQuality(q) {
     this.quality = q;
-    const pr = q === 'high' ? Math.min(2, devicePixelRatio) : q === 'med' ? 1 : 0.75;
-    this.renderer.setPixelRatio(pr);
+    this.resCap = q === 'high' ? Math.min(1.5, devicePixelRatio) : q === 'med' ? 1 : 0.75;
+    this.renderer.setPixelRatio(Math.min(this.renderer.getPixelRatio(), this.resCap));
     this.renderer.shadowMap.enabled = q !== 'low';
     this.world.sun.castShadow = q !== 'low';
     this.world.sun.shadow.mapSize.set(q === 'high' ? 2048 : 1024, q === 'high' ? 2048 : 1024);
@@ -179,7 +180,7 @@ class Game {
     this.fx = new THREE.Points(g, mat); this.fx.frustumCulled = false; this.fx.renderOrder = 10;
     this.ship.interior.add(this.fx);
     this.fxData = Array.from({ length: N }, () => ({ p: new THREE.Vector3(), v: new THREE.Vector3(), life: 0, kind: 0, decay: 1 }));
-    this.fireLight = new THREE.PointLight(0xff7a2a, 0, 6, 2); this.fireLight.position.copy(this.ship.firePos); this.ship.interior.add(this.fireLight);
+    this.fireLight = this.ship.vlight(0xff7a2a, 0, 6); this.fireLight.position.copy(this.ship.firePos);
     this.fire = { on: false, health: 0 };
   }
   spawn(kind, pos, vel, life, decay) {
@@ -388,12 +389,40 @@ class Game {
     this.renderer.setAnimationLoop(() => this.frame());
   }
   frame() {
-    let dt = Math.min(0.05, this.clock.getDelta());
+    const raw = this.clock.getDelta();
+    let dt = Math.min(0.05, raw);
     const time = this.clock.elapsedTime;
     if (!this.paused && !this.over) this.step(dt);
     else if (this.paused) dt = 0;
     this.grade.uniforms.uTime.value = time;
+    this._shadows();
     this.composer.render(dt);
+    this._adapt(raw);
+  }
+  // the sun shadow only changes when the ship turns relative to the sun; redraw it then (and every few frames for doors)
+  _shadows() {
+    const sm = this.renderer.shadowMap; sm.autoUpdate = false;
+    const q = this.flight.quat, lq = this._shQ || (this._shQ = new THREE.Quaternion(2, 0, 0, 0));
+    this._shN = (this._shN || 0) + 1;
+    if (Math.abs(q.dot(lq)) < 0.999999 || this._shN >= 4) { sm.needsUpdate = true; lq.copy(q); this._shN = 0; }
+  }
+  // dynamic resolution: hold a smooth frame rate by trading render resolution
+  _adapt(raw) {
+    if (raw > 0.25 || document.hidden) { this._ad = null; return; }
+    const a = this._ad || (this._ad = { t: 0, n: 0, sum: 0 });
+    a.t += raw; a.n++; a.sum += raw;
+    if (a.t < 1.2) return;
+    const avg = a.sum / a.n; this._ad = null;
+    const cap = this.resCap, cur = this.renderer.getPixelRatio();
+    let next = cur;
+    if (avg > 0.024) next = Math.max(0.5, cur - (avg > 0.04 ? 0.25 : 0.1));
+    else if (avg < 0.0175 && cur < cap) { this._goodN = (this._goodN || 0) + 1; if (this._goodN >= 3 && performance.now() > (this._noRaise || 0)) { next = Math.min(cap, cur + 0.1); this._goodN = 0; } }
+    else this._goodN = 0;
+    if (next < cur && this._raisedAt && performance.now() - this._raisedAt < 4000) this._noRaise = performance.now() + 30000; // raising didn't hold: stop trying for a while
+    if (Math.abs(next - cur) > 0.01) {
+      if (next > cur) this._raisedAt = performance.now();
+      this.renderer.setPixelRatio(next); this.resize();
+    }
   }
   step(dt) {
     const sys = this.sys, flight = this.flight, player = this.player;
@@ -423,6 +452,7 @@ class Game {
     if (this.cinema.active) this.cinema.update(dt); else player.update(dt);
     this._updateFx(dt);
     this._interaction(dt);
+    this.ship.updatePool(this.camera, dt);
     // audio
     const camPos = this.camera.getWorldPosition(new THREE.Vector3());
     const fwd = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion), up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion);

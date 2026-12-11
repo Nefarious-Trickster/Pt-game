@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { pbr, swapEnv } from './materials.js';
+import { pbr, swapEnv, loadGLTF } from './materials.js';
 import { panelTexture, noiseTexture } from './world.js';
 import { LOGV_PARS, LOGV, LOGF_PARS, LOGF, NOISE } from './shaders.js';
 
@@ -29,9 +29,28 @@ export const OBST = [
   [-5.6, -4.65, 8.2, 11.2],     // breaker cabinet
   [-5.6, -4.8, 13.0, 15.6],     // local console
   [-5.6, -3.4, 16.4, 18],       // battery racks
+  [-5.6, -3.35, 6.6, 7.9],      // tool cart
+  [-5.6, -4.8, 11.7, 12.6],     // tool chest
+  [4.45, 5.6, 12.4, 13.6],      // shelf rack
+  [4.2, 5.6, 8.2, 9.4],         // crates
+  [-2.5, -0.5, 16.7, 18],       // supply crate
+  [0.8, 1.9, 17.1, 18],         // gas bottles
+  [-4.2, -2.8, 5.9, 6.75],      // utility cabinet port
+  [2.8, 3.7, 5.9, 6.75],        // utility cabinet stbd
 ];
 
 const tv = new THREE.Vector3();
+
+// A light that exists as data only. A small pool of real PointLights is moved
+// each frame onto the virtual lights nearest the camera, so the shaders only
+// ever evaluate a handful of lights (and the count never changes, so no recompiles).
+class VLight {
+  constructor(color, intensity, distance, decay = 2) {
+    this.position = new THREE.Vector3(); this.color = new THREE.Color(color);
+    this.intensity = intensity; this.distance = distance; this.decay = decay; this.userData = {}; this.w = 0;
+  }
+}
+const POOL = 6, BEACON_POOL = 2;
 
 function uvScaleBox(geo, w, h, d, tile = 2) {
   const uv = geo.attributes.uv;
@@ -50,13 +69,13 @@ export class Ship {
     this.interior = new THREE.Group(); this.root.add(this.interior);
     this.exterior = new THREE.Group(); this.root.add(this.exterior);
     this.interactables = [];
-    this.lights = { bridge: [], commons: [], eng: [], corridor: [] };
+    this.lights = { bridge: [], commons: [], eng: [], corridor: [] }; this.vlights = [];
     this.strips = [];
     this.doors = [];
     this.occluders = [];
     this.alarm = 0; this.time = 0;
     this._materials(renderer);
-    this._bridge(); this._commons(); this._corridor(); this._engineering();
+    this._bridge(); this._commons(); this._corridor(); this._engineering(); this._buildPool();
     this._exterior();
     swapEnv(renderer, 'aircraft_workshop_01_1k', this.envMap, [this.interior, this.exterior], env => { this.envMap = env; });
     this.interior.traverse(o => { if (o.isMesh && !o.userData.noShadow) { o.castShadow = true; o.receiveShadow = true; } });
@@ -142,9 +161,49 @@ export class Ship {
   strip(w, h, d, x, y, z, mat = this.M.stripWarm) { const m = this.box(w, h, d, x, y, z, mat, this.interior, { uv: false }); m.userData.noShadow = true; this.strips.push(m); return m; }
   light(room, color, intensity, dist, x, y, z) {
     intensity *= room === 'commons' ? 2.6 : room === 'bridge' ? 3.2 : 4.5;
-    const l = new THREE.PointLight(color, intensity, dist * 1.4, 2); l.position.set(x, y, z);
+    const l = this.vlight(color, intensity, dist * 1.4); l.position.set(x, y, z);
     l.userData.base = { color: new THREE.Color(color), intensity };
-    this.interior.add(l); this.lights[room].push(l); return l;
+    this.lights[room].push(l); return l;
+  }
+  // place a scanned prop (Poly Haven, CC0); loads in the background, primitives stay out of the way meanwhile
+  prop(name, x, y, z, ry = 0, scale = 1, parent = this.interior) {
+    const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; g.scale.setScalar(scale); parent.add(g);
+    loadGLTF('p_' + name).then(gl => {
+      const m = gl.scene.clone();
+      m.traverse(o => {
+        if (!o.isMesh) return;
+        o.castShadow = o.receiveShadow = true;
+        for (const mt of Array.isArray(o.material) ? o.material : [o.material]) { mt.envMap = this.envMap; mt.envMapIntensity = 0.7; if (mt.map) mt.map.anisotropy = 8; }
+      });
+      g.add(m);
+    }).catch(e => console.warn(name, e));
+    return g;
+  }
+  vlight(color, intensity, distance, decay = 2) { const l = new VLight(color, intensity, distance, decay); this.vlights.push(l); return l; }
+  _buildPool() {
+    this.pool = [];
+    for (let i = 0; i < POOL; i++) { const l = new THREE.PointLight(0xffffff, 0, 1, 2); this.interior.add(l); this.pool.push(l); }
+    this.beaconPool = [];
+    for (let i = 0; i < BEACON_POOL; i++) { const l = new THREE.SpotLight(0xff2010, 0, 10, 0.5, 0.6, 1.5); this.interior.add(l, l.target); this.beaconPool.push(l); }
+  }
+  // assign the real lights to the virtual lights that matter most from where the camera is
+  updatePool(camera, dt) {
+    if (!this.pool) return;
+    const cam = this.interior.worldToLocal(camera.getWorldPosition(tv));
+    const vs = this.vlights;
+    for (const v of vs) { const d = v.position.distanceTo(cam); v.score = v.intensity > 0.001 ? d - v.distance * 0.35 : 1e9; }
+    vs.sort((a, b) => a.score - b.score);
+    for (let i = 0; i < vs.length; i++) {
+      const v = vs[i], on = i < POOL && v.score < 1e9;
+      v.w = on ? Math.min(1, v.w + dt * 3) : 0;
+    }
+    for (let i = 0; i < POOL; i++) {
+      const l = this.pool[i], v = vs[i];
+      if (v && v.score < 1e9) { l.position.copy(v.position); l.color.copy(v.color); l.intensity = v.intensity * v.w; l.distance = v.distance; l.decay = v.decay; }
+      else l.intensity = 0;
+    }
+    const bs = this.beacons.slice().sort((a, b) => a.b.position.distanceToSquared(cam) - b.b.position.distanceToSquared(cam));
+    for (let i = 0; i < BEACON_POOL; i++) { const l = this.beaconPool[i], b = bs[i]; l.position.copy(b.b.position); l.target.position.copy(b.target); l.intensity = b.intensity; }
   }
   interact(id, x, y, z, w, h, d, opts = {}) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ visible: false }));
@@ -214,7 +273,7 @@ export class Ship {
     // button rows
     for (let i = 0; i < 12; i++) { const b = this.box(0.06, 0.02, 0.06, -0.5 + i * 0.09, 0.99, -12.42, i % 3 ? M.ledG : M.ledA, this.interior, { uv: false }); b.userData.noShadow = true; }
     // pilot chair
-    this._chair(0, -11.55, 0);
+    this.prop('chair', 0, 0, -11.45, Math.PI, 0.92);
     this.interact('helm', 0, 0.9, -11.7, 1.4, 1.8, 1.4, { label: 'Take the helm' });
 
     // engineering station (starboard)
@@ -228,6 +287,7 @@ export class Ship {
     this.commsScreen = this.screen(1.6, 0.95, -4.12, 1.7, -8.5, Math.PI / 2, 0, [512, 304]);
     this.box(0.04, 1.05, 1.72, -4.14, 1.7, -8.5, M.trim, this.interior, { uv: false });
     this.interact('comms', -3.6, 1.2, -8.5, 1.2, 1.6, 3.0, { label: 'Comms log' });
+    this.prop('radio', -3.9, 0.9, -9.55, Math.PI / 2, 0.75);
 
     // holotable
     this.cyl(0.9, 1.05, 0.85, 0, 0.425, -7.4, M.dark, 40);
@@ -305,23 +365,23 @@ export class Ship {
     this.strip(1.5, 0.03, 0.04, -3.65, 2.04, -0.9, M.stripWarm);
     this.light('commons', 0xffc890, 2.2, 3.8, -3.4, 1.9, 0.3);
     // personal desk + terminal
-    this.box(1.1, 0.06, 2.2, -3.95, 0.78, -3.55, M.trim);
-    this.box(0.9, 0.74, 0.1, -3.95, 0.37, -4.55, M.dark);
+    this.prop('desk', -3.98, 0, -3.55, Math.PI / 2, 1.0);
+    this.prop('lamp', -4.2, 0.79, -2.85, Math.PI * 0.75, 0.85);
     this.termScreen = this.screen(0.9, 0.55, -4.38, 1.25, -3.55, Math.PI / 2, 0, [480, 300]);
     this.interact('terminal', -3.9, 1.1, -3.55, 1.0, 1.0, 1.6, { label: 'Read messages' });
-    this.cyl(0.045, 0.04, 0.1, -3.75, 0.86, -3.0, M.accent, 16); // mug
+    this.cyl(0.045, 0.04, 0.1, -3.75, 0.84, -3.15, M.accent, 16); // mug
     // galley
     this.box(1.6, 0.92, 4.2, 3.7, 0.46, -2.5, M.wallDark);
     this.box(1.65, 0.05, 4.25, 3.7, 0.94, -2.5, M.chrome);
     this.light('commons', 0xffe0bb, 2.6, 5, 3.0, 2.5, -2.5);
+    this.prop('microwave', 4.05, 0.965, -3.7, -Math.PI / 2, 0.55);
+    this.prop('stool', 2.45, 0, -3.1, 0.3, 1.0); this.prop('stool', 2.5, 0, -1.7, -0.5, 1.0);
     // lockers + extinguisher
     for (let i = 0; i < 3; i++) { this.box(0.6, 2.3, 0.62, 4.1, 1.15, 0.95 + i * 0.64, M.wallDark); this.box(0.02, 0.18, 0.04, 3.79, 1.3, 1.15 + i * 0.64, M.chrome); }
     this.extinguisher = new THREE.Group();
-    const eb = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 0.5, 16), new THREE.MeshStandardMaterial({ color: 0xc0281e, roughness: 0.35, metalness: 0.2, envMap: this.envMap })); eb.position.y = 0.25;
-    const en = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.04, 0.1, 8), M.trim); en.position.y = 0.55;
-    this.extinguisher.add(eb, en); this.extinguisher.position.set(2.75, 0.9, 2.82); this.interior.add(this.extinguisher);
-    this.box(0.5, 0.7, 0.05, 2.75, 1.2, 2.9, M.accent);
-    this.interact('extinguisher', 2.75, 1.2, 2.75, 0.6, 1.0, 0.4, { label: 'Take extinguisher' });
+    this.extinguisher.position.set(2.75, 0, 2.7); this.interior.add(this.extinguisher);
+    this.prop('extinguisher', 0, 0, 0, Math.PI, 1.1, this.extinguisher);
+    this.interact('extinguisher', 2.75, 0.5, 2.7, 0.6, 1.0, 0.5, { label: 'Take extinguisher' });
     // central light + table
     this.cyl(0.5, 0.5, 0.04, 0.9, 0.74, -1.6, M.trim, 32); this.cyl(0.05, 0.05, 0.72, 0.9, 0.36, -1.6, M.chrome, 12);
     this.light('commons', 0xffe4c4, 3.2, 7, 0, 2.6, -1.0);
@@ -463,6 +523,18 @@ export class Ship {
     const ch = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.25, 8), M.chrome); ch.rotation.x = Math.PI / 2; ch.position.set(0.28, 0, -0.12); this.crank.add(ch);
     const crankLab = labelPlane('RADIATOR MANUAL DRIVE', 1.0); crankLab.position.set(3.0, 2.15, 17.54); crankLab.rotation.y = Math.PI; this.interior.add(crankLab);
     this.interact('crank', 3.0, 1.3, 17.3, 1.0, 1.2, 0.6, { label: 'Crank radiator wing', hold: 6 });
+    // scanned props: the room should feel worked in
+    this.prop('toolcart', -4.45, 0, 7.25, Math.PI / 2, 1.0);
+    this.prop('toolchest', -5.15, 0, 12.15, Math.PI / 2, 1.0);
+    this.prop('powerbox', -5.25, 1.55, 12.15, Math.PI / 2, 1.0);
+    this.prop('rack', 5.0, 0, 13.0, -Math.PI / 2, 1.0);
+    this.prop('crate', 4.95, 0, 8.55, -Math.PI / 2 + 0.1, 1.2); this.prop('crate', 4.95, 0.31, 8.6, -Math.PI / 2 - 0.08, 1.2);
+    this.prop('bin', 4.75, 0, 9.05, -Math.PI / 2 - 0.25, 1.0);
+    this.prop('milcrate', -1.5, 0, 17.35, Math.PI, 1.0);
+    this.prop('lpg', 1.6, 0, 17.6, 0.4, 1.0); this.prop('lpg', 1.12, 0, 17.5, 2.1, 1.0);
+    this.prop('pipes', 0.5, 0.15, 17.82, Math.PI, 1.0);
+    this.prop('ubox2', -3.5, 0, 6.28, 0, 1.0); this.prop('ubox1', 3.25, 0, 6.28, 0, 1.0);
+    this.prop('duct', -4.35, 3.55, 11.2, Math.PI / 2, 0.55); this.prop('duct', -4.35, 3.55, 13.5, Math.PI / 2, 0.55);
     // lights: cool fill + red emergency
     this.light('eng', 0xd8e8ff, 3.5, 10, -2.5, 4.2, 9);
     this.light('eng', 0xd8e8ff, 3.5, 10, -2.5, 4.2, 16.5);
@@ -472,8 +544,7 @@ export class Ship {
     this.beacons = [];
     for (const [x, y, z] of [[0, 3.05, -5.2], [0, 2.35, 3.15], [-4.9, 4.3, 7], [4.9, 4.3, 17]]) {
       const b = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.14, 12), M.stripRed); b.position.set(x, y, z); b.userData.noShadow = true; this.interior.add(b);
-      const l = new THREE.SpotLight(0xff2010, 0, 10, 0.5, 0.6, 1.5); l.position.set(x, y, z); l.target.position.set(x + 1, y - 0.5, z); this.interior.add(l, l.target);
-      this.beacons.push({ b, l });
+      this.beacons.push({ b, target: new THREE.Vector3(x + 1, y - 0.5, z), intensity: 0 });
     }
   }
 
@@ -689,9 +760,9 @@ export class Ship {
     const red = level > 0;
     this.M.stripRed.color.setRGB(red ? 4 + 2 * Math.sin(t * 8) : 0.15, 0.02, 0.0);
     for (const b of this.beacons) {
-      b.l.intensity = level > 1 ? 18 : level > 0 ? 4 : 0;
+      b.intensity = level > 1 ? 18 : level > 0 ? 4 : 0;
       const a = t * 6 + b.b.position.z;
-      b.l.target.position.set(b.b.position.x + Math.cos(a) * 2, b.b.position.y - 0.6, b.b.position.z + Math.sin(a) * 2);
+      b.target.set(b.b.position.x + Math.cos(a) * 2, b.b.position.y - 0.6, b.b.position.z + Math.sin(a) * 2);
     }
   }
 

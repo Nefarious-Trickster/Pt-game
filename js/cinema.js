@@ -72,7 +72,7 @@ export class Cinema {
   }
 
   // ---------------------------------------------------------------- overlays
-  letterbox(on) { $('#letterbox').classList.toggle('on', on); }
+  letterbox(on) { $('#letterbox').classList.toggle('on', on); document.body.classList.toggle('cine', on); }
   fade(to, dur = 2) {
     const f = $('#fade'); f.style.transitionDuration = dur + 's'; f.style.opacity = to;
     return wait(dur * 1000);

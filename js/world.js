@@ -1,16 +1,9 @@
 import * as THREE from 'three';
 import { NOISE, RING, LOGV_PARS, LOGV, LOGF_PARS, LOGF } from './shaders.js';
-import { pbr, swapEnv, loadBin } from './materials.js';
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { pbr, swapEnv, loadGLTF, bakeGeometry } from './materials.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
-const gltf = new GLTFLoader();
-// textures embedded in the model load through <img> + blob: URLs (allowed by the host's CSP) rather than fetch()
-const loadModel = (name, cb) => loadBin(name).then(buf => {
-  const cib = globalThis.createImageBitmap;
-  globalThis.createImageBitmap = undefined;
-  try { gltf.parse(buf, '', cb, e => console.warn(name, e)); } finally { globalThis.createImageBitmap = cib; }
-}).catch(e => console.warn(name, e));
+const loadModel = (name, cb) => loadGLTF(name).then(cb).catch(e => console.warn(name, e));
 // fit a loaded model: centre it, scale to a target length on its longest axis
 function prepModel(root, envMap, envI = 0.35) {
   root.traverse(o => {
@@ -382,7 +375,7 @@ export class World {
   _buildDebris() {
     const variants = [];
     for (let v = 0; v < 3; v++) {
-      const g = new THREE.IcosahedronGeometry(1, 3);
+      const g = new THREE.IcosahedronGeometry(1, 2);
       const p = g.attributes.position;
       const seed = v * 17.3;
       for (let i = 0; i < p.count; i++) {
@@ -398,7 +391,7 @@ export class World {
     const mat = new THREE.MeshStandardMaterial({ color: 0xd8d2c6, roughness: 0.85, metalness: 0.0, map: iceTex, bumpMap: iceTex, bumpScale: 2 });
     this.debris = [];
     const center = POS.seamCenter, rc = Math.hypot(center.x, center.z), ac = Math.atan2(center.z, center.x);
-    const per = 1400;
+    const per = 1100;
     for (let v = 0; v < 3; v++) {
       const im = new THREE.InstancedMesh(variants[v], mat, per);
       const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
@@ -427,6 +420,17 @@ export class World {
     }
     this.debrisVisible = false;
     this.debris.forEach(d => d.visible = false);
+    // swap in photogrammetry rock scans (Poly Haven moon rocks, CC0) once they load
+    ['p_rock_a', 'p_rock_b', 'p_rock_c'].forEach((name, v) => loadGLTF(name).then(g => {
+      let mesh = null; g.scene.traverse(o => { if (o.isMesh && !mesh) mesh = o; });
+      const geo = bakeGeometry(mesh);
+      geo.computeBoundingSphere(); const bs = geo.boundingSphere;
+      geo.translate(-bs.center.x, -bs.center.y, -bs.center.z); geo.scale(1.15 / bs.radius, 1.15 / bs.radius, 1.15 / bs.radius);
+      const src = mesh.material;
+      const m = new THREE.MeshStandardMaterial({ map: src.map, normalMap: src.normalMap, roughnessMap: src.roughnessMap, roughness: 1, metalness: 0,
+        color: new THREE.Color(1.25, 1.2, 1.12), normalScale: new THREE.Vector2(1.4, 1.4) });
+      const im = this.debris[v]; im.geometry.dispose(); im.geometry = geo; im.material = m;
+    }).catch(e => console.warn(name, e)));
   }
   setDebris(on) { this.debrisVisible = on; this.debris.forEach(d => d.visible = on); }
 
@@ -542,12 +546,13 @@ export class World {
     this.buoyLight.visible = (this.time % 2) < 0.15;
     // debris tumble (cheap: only when visible)
     if (this.debrisVisible) {
-      const m = new THREE.Matrix4(), q = new THREE.Quaternion();
-      for (const im of this.debris) {
+      const m = this._dm || (this._dm = new THREE.Matrix4()), q = this._dq || (this._dq = new THREE.Quaternion()), e = this._de || (this._de = new THREE.Euler());
+      this._dk = ((this._dk || 0) + 1) % this.debris.length; // one batch per frame: the tumble is slow
+      { const im = this.debris[this._dk];
         const data = im.userData.data;
         for (let i = 0; i < data.length; i++) {
           const d = data[i];
-          q.setFromEuler(new THREE.Euler(d.w.x * this.time, d.w.y * this.time, d.w.z * this.time));
+          q.setFromEuler(e.set(d.w.x * this.time, d.w.y * this.time, d.w.z * this.time));
           q.premultiply(d.q);
           m.compose(d.p, q, d.s); im.setMatrixAt(i, m);
         }

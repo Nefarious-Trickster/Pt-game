@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 // Photo-scanned PBR materials (ambientCG.com, CC0). Maps live in assets/mat/<id>_<kind>.jpg
 const loader = new THREE.TextureLoader();
 const cache = new Map();
@@ -68,4 +69,32 @@ export function swapEnv(renderer, name, oldEnv, roots, onDone) {
     });
     onDone && onDone(env);
   }).catch(e => console.warn('env', e));
+}
+
+// glTF models shipped as base64 modules (assets/bin). Textures load through <img> + blob: URLs
+// (allowed by the host's CSP) rather than fetch(), hence createImageBitmap is hidden during parse.
+const gltfLoader = new GLTFLoader();
+const models = new Map();
+export function loadGLTF(name) {
+  if (!models.has(name)) models.set(name, loadBin(name).then(buf => new Promise((res, rej) => {
+    const cib = globalThis.createImageBitmap;
+    globalThis.createImageBitmap = undefined;
+    try { gltfLoader.parse(buf, '', res, rej); } finally { globalThis.createImageBitmap = cib; }
+  })));
+  return models.get(name);
+}
+// a geometry with plain float attributes and the mesh's transform baked in (undoes KHR_mesh_quantization)
+export function bakeGeometry(mesh) {
+  mesh.updateWorldMatrix(true, false);
+  const src = mesh.geometry, g = new THREE.BufferGeometry();
+  for (const k of ['position', 'normal', 'uv']) {
+    const a = src.attributes[k]; if (!a) continue;
+    const out = new Float32Array(a.count * a.itemSize);
+    const get = [a.getX, a.getY, a.getZ, a.getW];
+    for (let i = 0; i < a.count; i++) for (let c = 0; c < a.itemSize; c++) out[i * a.itemSize + c] = get[c].call(a, i);
+    g.setAttribute(k, new THREE.BufferAttribute(out, a.itemSize));
+  }
+  if (src.index) g.setIndex(src.index.clone());
+  g.applyMatrix4(mesh.matrixWorld);
+  return g;
 }

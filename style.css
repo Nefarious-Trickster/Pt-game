@@ -37,7 +37,8 @@ button{font-family:var(--mono);cursor:pointer}
 #prompt .hold{width:26px;height:26px;transform:rotate(-90deg);display:none}
 #prompt .hold circle{fill:none;stroke:var(--teal);stroke-width:3;stroke-dasharray:94.2;stroke-dashoffset:94.2}
 #prompt.holding .hold{display:block}
-#objective{position:absolute;left:34px;top:30px;max-width:380px;opacity:0;transform:translateY(-6px);transition:all .8s}
+#objective{position:fixed;z-index:50;left:34px;top:30px;max-width:380px;opacity:0;transform:translateY(-6px);transition:all .8s;pointer-events:none;padding:12px 16px 13px;background:linear-gradient(90deg,rgba(4,10,12,.78),rgba(4,10,12,0));border-left:2px solid var(--teal)}
+body.cine #objective,body.cine #mission{opacity:0!important}
 #objective.on{opacity:1;transform:none}
 #objective .obj-head{font-family:var(--mono);font-size:10px;letter-spacing:.32em;color:var(--teal);text-transform:uppercase;margin-bottom:6px}
 #objective .obj-text{font-size:15px;line-height:1.4;text-shadow:0 1px 4px rgba(0,0,0,.9)}
@@ -154,3 +155,9 @@ button{font-family:var(--mono);cursor:pointer}
 
 .credits{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);width:min(92vw,980px);text-align:center;font:10px/1.55 'IBM Plex Mono',monospace;color:rgba(230,225,215,.38);letter-spacing:.02em}
 #pause .credits{position:static;transform:none;margin:22px auto 0;width:min(80vw,640px)}
+
+#mission{position:fixed;z-index:55;left:50%;top:18vh;transform:translate(-50%,-10px) scale(.96);min-width:min(520px,86vw);max-width:min(720px,90vw);padding:20px 30px 22px;text-align:center;pointer-events:none;opacity:0;
+  background:linear-gradient(180deg,rgba(6,16,18,.92),rgba(3,8,10,.88));border-top:1px solid var(--teal);border-bottom:1px solid rgba(110,220,210,.25);box-shadow:0 18px 60px rgba(0,0,0,.6);transition:opacity .45s ease,transform .45s cubic-bezier(.2,.9,.3,1.2)}
+#mission.on{opacity:1;transform:translate(-50%,0) scale(1)}
+#mission .m-head{font-family:var(--mono);font-size:11px;letter-spacing:.42em;color:var(--teal);text-transform:uppercase;margin-bottom:10px}
+#mission .m-text{font-size:clamp(17px,1.6vw,23px);line-height:1.4;color:#f1ece2}

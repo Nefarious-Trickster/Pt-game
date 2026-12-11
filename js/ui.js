@@ -127,11 +127,16 @@ export class UI {
     if (holdFrac >= 0) this.holdCircle.style.strokeDashoffset = 94.2 * (1 - holdFrac);
   }
   objective(text) {
-    const o = $('#objective');
-    if (!text) { o.classList.remove('on'); return; }
+    const o = $('#objective'), m = $('#mission');
+    clearTimeout(this._missionT);
+    if (!text) { o.classList.remove('on'); m.classList.remove('on'); return; }
     $('#objective .obj-text').textContent = text;
     o.classList.add('on'); o.classList.remove('flash'); void o.offsetWidth; o.classList.add('flash');
-    this.audio.blip(1500, 0.03);
+    // big popup over everything, then it settles into the corner
+    $('#mission .m-text').textContent = text;
+    m.classList.add('on');
+    this._missionT = setTimeout(() => m.classList.remove('on'), 4200 + text.length * 25);
+    this.audio.confirm ? this.audio.confirm() : this.audio.blip(1500, 0.03);
   }
   hint(text) { const h = $('#hint'); if (!text) { h.classList.remove('on'); return; } h.textContent = text; h.classList.add('on'); }
 

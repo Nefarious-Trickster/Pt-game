@@ -211,20 +211,14 @@ export class Story {
       g.camera.position.set(-3.7, 0.9, -0.35); p._applyRot();
       await c.fade(0, 3);
       await this.wait(2);
-      await this.teo('Wren, Halvard.');
       await this.wait(2.5);
-      await this.teo('Hey. You up?');
       await this.wait(1.2);
       await p.moveTo(V(-3.35, 1.2, 0.15), -Math.PI / 2 + 0.25, 0.05, 2.6);
-      await this.teo('Okay. Um. Morning.');
       await p.moveTo(V(-2.4, EYE, 0.25), -Math.PI / 2 + 0.15, 0, 1.4);
       p.setPose(V(-2.4, 0, 0.25), -Math.PI / 2 + 0.15, 0); p.mode = 'walk';
       g.ui.setHud(true);
       p.lock();
       this.hint('WASD move · Shift run · mouse look · E interact · click if the mouse is free');
-      await this.teo('So Nine still isn\'t talking. Since Tuesday. I think Tuesday.');
-      await this.teo('They want you to go poke it.');
-      await this.teo('Core\'s cold, so, start there. I\'ll find you a window.');
       this.obj('Go aft to Engineering and bring the reactor online.');
       g.audio.setMood('calm', 8);
       await this.until(() => p.pos.z > 6.6);
@@ -241,13 +235,10 @@ export class Story {
       await this.until(() => g.ui.engOpen);
       this.obj('Switch on COOLANT PUMPS (Bus B), then start PUMP A and PUMP B.');
       await this.until(() => s.pumpA.run && s.pumpB.run);
-      this.teo('I see flow. Okay.');
       this.obj('Switch on RADIATOR DRV (Bus B), then deploy the RADIATORS.');
       await this.until(() => s.radiators.deploy > 0.95);
       this.obj('Withdraw the control rods to about 35%.');
       await this.until(() => s.rodCmd >= 30);
-      await this.teo('Slowly.');
-      await this.teo('Sorry. I know. They make me say it.');
       this.obj('Wait for the generator to come up. Keep the core under 1000 K.');
       await this.until(() => s.genMW > 9);
       g.audio.powerUp();
@@ -255,8 +246,6 @@ export class Story {
       await this.until(() => ['life', 'helm', 'sensors', 'comms', 'drive'].every(id => s.loads[id].on && s.loads[id].powered));
       this.obj('Disconnect SHORE LINK. The ship runs on its own power now.');
       await this.until(() => !s.shore);
-      await this.teo('And you\'re off our power. Clean.');
-      await this.teo('Clamps are yours, whenever.');
       this.obj('Go to the bridge and take the helm.');
       await this.until(() => g.seatId === 'helm');
     });
@@ -282,7 +271,6 @@ export class Story {
       const fly1 = f.fly(p1, null, 15, { ease: EASE.inOut });
       const puffs = setInterval(() => { g.ship.puffRCS((Math.random() * 8) | 0); }, 180);
       await this.shot({ space: 'station', from: V(170, 40, -300), to: V(185, 30, -290), lookSpace: 'world', look: () => g.flight.pos, fov: 34, dur: 9, ease: EASE.linear, exterior: true, interior: false });
-      this.teo('And you\'re clear.');
       await this.shot({ space: 'ship', from: V(-20, -7, 34), to: V(-17, -5, 28), look: V(0, 2, -6), fov: 46, dur: 6, ease: EASE.linear, exterior: true, interior: false });
       await fly1;
       const fly2 = f.fly(p1.clone().addScaledVector(new THREE.Vector3(0, 0, -1).applyQuaternion(q2), 40), q2, 11, { ease: EASE.inOut, qease: EASE.inOutCubic });
@@ -292,7 +280,6 @@ export class Story {
       c.end(); c.letterbox(false);
       g.player.mode = 'seat'; g.camera.position.copy(g.player.seat?.eye || V(0, 1.28, -11.5));
       g.ui.setHelm(true); g.ui.setHud(true);
-      await this.teo('Um, talk to you on the other side of the ring, I guess.');
     });
 
     // ------------------------------------------------------------- burn to the Seam
@@ -302,10 +289,7 @@ export class Story {
       f.target = { name: 'The Seam', pos: POS.seamAbove };
       this.obj('Point the ship at THE SEAM and burn.');
       this.hint('G align assist · W/S pitch · A/D yaw · R/F throttle · X cut thrust · E stand up');
-      await this.teo('So you\'re going through the Seam, not around. Saves you like six hours.');
-      await this.teo('It\'s fine. People do it.');
       await this.until(() => s.throttleAct > 0.05 || f.alignError() < 4);
-      await this.teo('You\'ll want the core up a bit for the burn. Like fifty.');
       this.hint('More rods out = more power and more heat. Watch NET power, bottom left. Bus A carries the drive.');
       const d0 = f.range();
       await this.until(() => f.range() < d0 * 0.6 && f.speed > 40);
@@ -314,13 +298,11 @@ export class Story {
       s.pumpA.cavitating = true;
       g.audio.setMood('tension', 3);
       await this.wait(2);
-      await this.teo('Hey, your flow just dropped? Like a lot. Is that you?');
       this.obj('Pump A is cavitating. Bleed it at the red valve beside Pump A (Engineering, starboard).');
       this.hint('Or stop Pump A at a console and run on B for now. Pull the rods in if the core runs hot.');
       await this.until(() => !s.pumpA.cavitating);
       this.hint(null);
       g.audio.setMood('calm', 6);
-      await this.teo('Okay, flow\'s back. Nice.');
       if (!s.pumpA.on) this.obj('Restart Pump A, then get back to the helm.'); else this.obj('Back to the helm. Continue to the Seam.');
       await this.until(() => f.range() < 1600);
     });
@@ -331,9 +313,6 @@ export class Story {
       w.setDebris(true);
       f.target = { name: 'Through the Seam', pos: POS.seamBelow };
       g.maxThrottle = 0.06;
-      await this.teo('Okay, this is where I lose you for a bit.');
-      await this.teo('Deflector up before you go in. It\'s hungry, so turn some stuff off.');
-      await this.teo('And go slow. Like walking pace. Ish.');
       this.obj('Raise the DEFLECTOR (Bus B), shedding loads to make room. Then take the ship through the Seam.');
       this.hint('Thrust is limited to 6% near the ring. HAB / GALLEY and SENSORS are the easiest loads to drop.');
       // comms fade as we get close to the ring plane
@@ -396,14 +375,10 @@ export class Story {
       g.ui.setHud(true);
       g.audio.setStatic(0.02);
       this.garble = 0.35;
-      await this.teo('—en? Wren—');
       this.garble = 0.06;
       g.audio.setStatic(0.008);
-      await this.teo('Okay. There you are.');
       this.garble = 0; g.audio.setStatic(0);
       g.commsQuality = 100;
-      await this.teo('You good? Your telemetry looks... yeah. Mostly good.');
-      if (g.sys.hull < 0.85) await this.teo('Hull\'s a bit, um. Yeah. We\'ll look at it when you\'re back.');
     });
 
     // ------------------------------------------------------------- the long burn to Ys
@@ -414,16 +389,11 @@ export class Story {
       g.audio.setMood('calm', 6);
       this.obj('Set course for Ys and burn.');
       if (g.seatId !== 'helm') this.hint('Take the helm on the bridge');
-      await this.teo('Nine\'s in high orbit on the far side. You\'ll see it.');
-      await this.teo('It\'s probably a board. It\'s always a board.');
       const d0 = f.range();
       await this.until(() => s.throttleAct > 0.15);
       this.hint('Long burn. You can leave the helm. The Wren holds her heading.');
       await this.until(() => f.range() < d0 * 0.75);
       this.hint(null);
-      await this.teo('Hey, so, actually...');
-      await this.teo('Nine just sent something. One packet.');
-      await this.teo('It\'s not our format. It\'s just, like, garbage. Probably the board.');
       g.screens.logComm('RELAY 9', 'PKT 0001 · 4.2 kB · format not recognised');
       g.commsLog.push({ who: 'Relay 9', text: 'PKT 0001 · 4.2 kB · format not recognised · forwarded by Halvard' });
       await this.until(() => f.range() < d0 * 0.5);
@@ -434,14 +404,10 @@ export class Story {
       g.audio.setMood('tension', 3);
       await this.wait(3);
       this.obj('A radiator wing jammed half shut. Crank it out by hand (Engineering, aft wall). Pull the rods in until it\'s fixed.');
-      await this.teo('You\'re running warm, is that—');
-      await this.teo('Oh, wing two. Yeah, I see it.');
       await this.until(() => !s.radiators.jammed);
       g.audio.setMood('calm', 8);
-      await this.teo('Better.');
       this.obj('Continue to Ys.');
       await this.until(() => f.range() < 7000);
-      await this.teo('Okay, slow down, you\'re coming in pretty hot.');
       this.obj('Slow down and approach Ys.');
       await this.until(() => f.range() < 4200);
     });
@@ -461,15 +427,10 @@ export class Story {
       const dishDir = V(0, 0, 1).applyQuaternion(bq);
       const camFrom = POS.buoy.clone().add(V(-30, 14, 0).applyQuaternion(bq)).addScaledVector(dishDir, -30);
       await this.shot({ space: 'world', from: camFrom, to: camFrom.clone().addScaledVector(dishDir, 8).add(V(0, -3, 0)), look: POS.buoy, lookTo: POS.buoy.clone().addScaledVector(dishDir, 40), fov: 40, dur: 9, ease: EASE.inOut, exterior: true, interior: false });
-      await this.teo('Okay, I\'ve got you and Nine on the same... hang on.');
       await this.shot({ space: 'world', from: POS.buoy.clone().addScaledVector(dishDir, -40).add(V(4, 6, 0)), to: POS.buoy.clone().addScaledVector(dishDir, -30).add(V(2, 4, 0)), look: POS.buoy.clone().addScaledVector(dishDir, 600), fov: 46, dur: 8, ease: EASE.linear, exterior: true, interior: false });
       c.end(); c.letterbox(false);
       g.player.mode = g.seatId === 'helm' ? 'seat' : 'walk'; if (g.seatId === 'helm') g.ui.setHelm(true);
       g.ui.setHud(true);
-      await this.teo('Which way\'s the dish pointing?');
-      await this.teo('That\'s... it\'s supposed to point at us.');
-      await this.teo('It\'s pointed at, like, the dark side. At nothing.');
-      await this.teo('Can you go look? Where it\'s pointing. Just look.');
       g.world.structure.visible = true;
       f.target = { name: 'Nine\'s heading', pos: POS.ysFar };
       this.obj('Follow Nine\'s dish around to the night side of Ys.');
@@ -497,7 +458,6 @@ export class Story {
       // POV: looking out of the window
       await this.shot({ space: 'ship', from: V(0, 1.3, -11.2), to: V(0, 1.32, -12.0), look: V(0, 1.6, -20), lookTo: V(0, 1.7, -22), fov: 62, dur: 9, ease: EASE.inOut, interior: true, exterior: false });
       this.garble = 0.5;
-      this.teo('Wren, you\'re breaking up, what are you—', { gap: 0 });
       g.audio.boom(1.3);
       g.audio.setMood('reveal', 1);
       g.audio.swell([45, 52, 57, 60, 64], 18);
@@ -510,7 +470,6 @@ export class Story {
       await this.shot({ space: 'world', from: wide, to: wide.clone().lerp(POS.ys, 0.12), look: POS.ys, fov: 48, dur: 18, ease: EASE.linear, exterior: true, interior: false });
       this.garble = 0.85;
       g.audio.setStatic(0.05);
-      this.teo('—ren— ...is that— ...', { gap: 0 });
       await this.shot({ space: 'ship', from: V(-2.6, 1.6, -9.6), to: V(-3.2, 1.65, -8.9), look: V(-4.1, 1.7, -8.5), fov: 46, dur: 8, ease: EASE.inOut, interior: true, exterior: false });
       g.screens.logComm('RELAY 9', 'CARRIER DETECTED · SOURCE: NOT RELAY 9');
       await this.wait(1);
