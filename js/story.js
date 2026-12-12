@@ -190,7 +190,7 @@ export class Story {
       await s1;
       c.titleOff();
       // 2. the bridge, shutters down
-      await this.shot({ space: 'ship', from: V(B + 2.6, 2.6, BZ + 12.55), to: V(B + 1.2, 2.3, BZ + 9.05), look: V(B, 1.2, BZ - 2.95), fov: 48, dur: 11, ease: EASE.linear });
+      await this.shot({ space: 'ship', from: V(B, 1.9, BZ + 9.05), to: V(B, 1.8, BZ + 6.3), look: V(B, 1.3, BZ - 4.0), fov: 50, dur: 11, ease: EASE.linear });
       // 3. the lounge, its windows blind
       await this.shot({ space: 'ship', from: L.from, to: L.to, look: L.look, fov: 50, dur: 9, ease: EASE.linear });
       await c.fade(1, 2.5);
@@ -201,7 +201,7 @@ export class Story {
       c.titleOff();
       await this.wait(2.5);
       // 4. quarters, toward the bunk
-      const s5 = this.shot({ space: 'ship', from: V(Q.x + 2.6, 1.9, Q.z + 2.6), to: V(Q.x + 1.6, 1.5, Q.z + 1.4), look: V(Q.x - 0.4, 0.7, Q.z), fov: 50, dur: 12, ease: EASE.inOut });
+      const s5 = this.shot({ space: 'ship', from: V(Q.x - 3.2, 1.75, Q.z + 2.8), to: V(Q.x - 2.4, 1.5, Q.z + 2.0), look: V(Q.x - 1.2, 0.7, Q.z), fov: 50, dur: 12, ease: EASE.inOut });
       c.fade(0, 3);
       await s5;
       await c.fade(1, 1.2);
@@ -311,7 +311,7 @@ export class Story {
       g.audio.swell([45, 52, 57, 60, 64], 16);
       await sh1;
       // the whole bridge in the light
-      const sh2 = this.shot({ space: 'ship', from: V(B.x - 3.2, 2.9, B.z + 13.05), to: V(B.x - 1.8, 2.6, B.z + 8.55), look: V(B.x, 1.4, B.z - 4.95), fov: 54, dur: 12, ease: EASE.linear });
+      const sh2 = this.shot({ space: 'ship', from: V(B.x - 1.2, 2.0, B.z + 8.0), to: V(B.x - 0.4, 1.9, B.z + 4.5), look: V(B.x, 1.4, B.z - 5), fov: 54, dur: 12, ease: EASE.linear });
       await this.wait(3);
       c.caption('Calder', 'Halvard Station, high orbit', 6);
       await sh2;

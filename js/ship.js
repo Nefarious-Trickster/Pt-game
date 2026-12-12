@@ -9,14 +9,14 @@ import { clipGeo, boxSpace } from './geomcut.js';
 // Decks: each sits at its own x offset in ship space, far enough apart that they never see each other.
 // Zones of the ship: [x0, x1, z0, z1] in ship space. The concourse runs fore-aft; the rest open off it.
 export const ISL = {
-  hall:     { name: 'Main Concourse', fill: 2.2, ground: 0x6a7078, box: [190.4, 210.63, -25.5, 51.67] },
-  bridge:   { name: 'Bridge', fill: 0.35, box: [175, 190.4, -29, -8.5] },
-  quarters: { name: "Captain's Quarters", fill: 0.45, box: [181, 190.4, -2.4, 4.4] },
-  lounge:   { name: 'Observation Lounge', fill: 0.3, box: [175, 190.4, 4.4, 17.3] },
+  hall:     { name: 'Main Concourse', fill: 1.3, ground: 0x6a7078, box: [188.31, 212.73, -25.5, 51.67] },
+  bridge:   { name: 'Bridge', fill: 0.35, box: [172, 188.31, -29, -8.5] },
+  quarters: { name: "Captain's Quarters", fill: 0.45, box: [179, 188.31, -2.4, 4.4] },
+  lounge:   { name: 'Observation Lounge', fill: 0.3, box: [172, 188.31, 4.4, 17.3] },
   eng:      { name: 'Engineering', fill: 0.12, box: [196, 205, 51.67, 92.5] },
-  cabinA:   { name: 'Crew Cabin 1', fill: 0.4, box: [210.63, 220, -14, -7.06] },
-  datacore: { name: 'Data Core', fill: 0.3, box: [210.63, 222, -7.06, -1.5] },
-  cabinB:   { name: 'Crew Cabin 2', fill: 0.4, box: [210.63, 220, 4.4, 11.5] },
+  cabinA:   { name: 'Crew Cabin 1', fill: 0.4, box: [212.73, 222.5, -14, -7.06] },
+  datacore: { name: 'Data Core', fill: 0.3, box: [212.73, 224.5, -7.06, -0.5] },
+  cabinB:   { name: 'Crew Cabin 2', fill: 0.4, box: [212.73, 222.5, 4.4, 11.5] },
 };
 
 const tv = new THREE.Vector3();
@@ -323,7 +323,9 @@ export class Ship {
     this.doorways = [];
     this.beacons = [];
     // the concourse: inner faces of its port and starboard walls, its centre line, fore and aft bulkheads
-    const PW = 192.07, SW = 208.99, HC = 200.6, FZ = -25.5, AZ = 50, WALL = 1.67, SWALL = 1.64;
+    const PW = 192.07, SW = 208.99, HC = 200.6, FZ = -25.5, AZ = 50, WALL = 1.67, PWALL = 3.76, SWALL = 3.74;
+    // the concourse walls are 1.67 m thick at the floor but overhang to x 188.41 / 212.63 above head height:
+    // rooms sit 0.1 m outside that, and their doorways are passages through the full depth (PWALL, SWALL)
 
     // =========================================================== ENGINEERING: aft, through the bulkhead at the end of the concourse
     const E = this.island('eng'); this._cur = E;
@@ -415,7 +417,7 @@ export class Ship {
     this.L('bridge', 0x9fd6ff, 0.8, 3, BX, 1.3, -16.4);
     this.beacon(B, BX, 3.1, -6.0);
     // its starboard door (model x BX+5.11, z -5.25) opens onto the concourse
-    this.place('bridge', PW - WALL - (BX + 5.11), -14 + 5.25, [A.helmEye, A.helmStand, A.bridgeSpawn, A.engBridgeEye, A.commsView.from, A.commsView.to, A.commsView.look]);
+    this.place('bridge', PW - PWALL - (BX + 5.11), -14 + 5.25, [A.helmEye, A.helmStand, A.bridgeSpawn, A.engBridgeEye, A.commsView.from, A.commsView.to, A.commsView.look]);
 
     // =========================================================== CAPTAIN'S QUARTERS: port, amidships
     const QX = 100;
@@ -431,7 +433,7 @@ export class Ship {
     this.L('quarters', 0xffe2c0, 2.4, 5, QX - 0.5, 2.5, -1.0);
     this.L('quarters', 0xffd8b0, 2.0, 5, QX + 2.2, 2.5, 1.6);
     this.L('quarters', 0x8fc8ff, 0.5, 3, QX + 0.4, 1.2, -0.3);
-    this.place('quarters', PW - WALL - (QX + 4.06), 3 - 1.6, [A.wakeCam, A.wakeUp]);
+    this.place('quarters', PW - PWALL - (QX + 4.06), 3 - 1.6, [A.wakeCam, A.wakeUp]);
 
     // =========================================================== OBSERVATION LOUNGE: port, aft of the quarters, a wall of windows
     const LX = 118;
@@ -449,7 +451,7 @@ export class Ship {
     this.L('lounge', 0xfff0dc, 1.6, 7, LX + 11.5, 2.9, -4.0);
     this.L('lounge', 0xfff0dc, 1.6, 7, LX + 11.5, 2.9, -9.5);
     this.L('lounge', 0x9fc8ff, 0.6, 4, LX + 9.4, 1.0, -6.8);
-    this.place('lounge', PW - WALL - (LX + 14.49), 10.5 + 7, [A.loungeView.from, A.loungeView.to, A.loungeView.look]);
+    this.place('lounge', PW - PWALL - 0.95 - (LX + 14.49), 10.5 + 7, [A.loungeView.from, A.loungeView.to, A.loungeView.look]);
 
     // =========================================================== STARBOARD: two crew cabins and the data core
     for (const [id, z] of [['cabinA', -12.2 + 1.6], ['cabinB', 6 + 1.6]]) {
@@ -463,8 +465,10 @@ export class Ship {
     {
       const C = this.island('datacore'); this._cur = C;
       // a server-rack aisle running athwartships, its end door on the concourse
-      this.kit('r_datacore', SW + SWALL + 4.21, 0, -4.5, -PI / 2, 0.0125, { parent: C, env: 0.5 });
-      for (const dx of [1.6, 4.4, 7.0]) this.L('datacore', 0x8fd0ff, 1.5, 5, SW + SWALL + dx, 2.3, -4.5);
+      // (model in cm; at this scale its raised grating floor is 0.58 m up, so it is sunk to put that floor level with the doorway)
+      const DS = 0.016;
+      this.kit('r_datacore', SW + SWALL + 336.5 * DS, -0.58, -3.9, -PI / 2, DS, { parent: C, env: 0.5 });
+      for (const dx of [1.8, 5.4, 9.0]) this.L('datacore', 0x8fd0ff, 1.6, 5.5, SW + SWALL + dx, 2.4, -3.9);
     }
 
     // =========================================================== MAIN CONCOURSE: 75 m spine of the ship
@@ -490,12 +494,12 @@ export class Ship {
     // the doors off the concourse. [key, zone, x, z on the wall's inner face, direction into the room, width, cut depth past the wall, sign]
     const port = [-1, 0], star = [1, 0], aft = [0, 1];
     const bridgeLock = () => this.power !== 'main' && 'BRIDGE · NO MAIN POWER';
-    this.doorway('bridge', 'bridge', PW, -14, port, { w: 1.4, deep: 0.5, sign: 'BRIDGE', lock: bridgeLock });
-    this.doorway('quarters', 'quarters', PW, 3, port, { w: 1.0, deep: 0.35, sign: "CAPTAIN'S QUARTERS" });
-    this.doorway('lounge', 'lounge', PW, 10.5, port, { w: 1.4, deep: 0.8, sign: 'OBSERVATION' });
-    this.doorway('eng', 'eng', HC, AZ, aft, { w: 1.0, deep: 0.8, sign: 'ENGINEERING' });
+    this.doorway('bridge', 'bridge', PW, -14, port, { w: 1.4, wall: PWALL, deep: 0.5, sign: 'BRIDGE', lock: bridgeLock });
+    this.doorway('quarters', 'quarters', PW, 3, port, { w: 1.0, wall: PWALL, deep: 0.35, sign: "CAPTAIN'S QUARTERS" });
+    this.doorway('lounge', 'lounge', PW, 10.5, port, { w: 1.4, wall: PWALL + 0.95, deep: 0.8, sign: 'OBSERVATION' });
+    this.doorway('eng', 'eng', HC, AZ, aft, { w: 1.0, wall: WALL, deep: 0.8, sign: 'ENGINEERING' });
     this.doorway('cabinA', 'cabinA', SW, -12.2, star, { w: 1.0, wall: SWALL, deep: 0.35, sign: 'CREW CABIN 1' });
-    this.doorway('datacore', 'datacore', SW, -4.5, star, { w: 1.1, wall: SWALL, deep: 0.9, sign: 'DATA CORE' });
+    this.doorway('datacore', 'datacore', SW, -3.9, star, { w: 1.1, wall: SWALL, deep: 2.2, line: 0.5, sign: 'DATA CORE' });
     this.doorway('cabinB', 'cabinB', SW, 6, star, { w: 1.0, wall: SWALL, deep: 0.35, sign: 'CREW CABIN 2' });
     this._cur = null;
     A.hallEntry = new THREE.Vector3(HC, 0, -22.0);
@@ -507,7 +511,7 @@ export class Ship {
     this.navSeeds = {
       hall: [[HC, 0], [HC, 40]], bridge: [[A.bridgeSpawn.x, A.bridgeSpawn.z]], quarters: [[A.wakeUp.x, A.wakeUp.z]],
       lounge: [[A.loungeView.to.x, A.loungeView.to.z]], eng: [[A.engSpawn.x, A.engSpawn.z], [HC, AZ + 3]],
-      cabinA: [[SW + SWALL + 4.4, -9.9]], cabinB: [[SW + SWALL + 4.4, 8.3]], datacore: [[SW + SWALL + 3, -4.5]],
+      cabinA: [[SW + SWALL + 4.4, -9.9]], cabinB: [[SW + SWALL + 4.4, 8.3]], datacore: [[SW + SWALL + 3, -3.9]],
     };
     // once every model is in: close the concourse ends, then cut the doorways through everything around them
     this.cutsReady = Promise.all(this.kits.map(k => k.ready)).then(() => { this._bulkheads(hall, PW, SW, FZ, AZ, WALL); this._cutDoorways(); });
@@ -556,6 +560,14 @@ export class Ship {
         this.decks.hall.group.add(b);
       }
     }
+    // the corridor model runs on past both bulkheads (into Engineering): trim it to the concourse
+    const keep = boxSpace((PW + SW) / 2, 3.5, (FZ - WALL + AZ + WALL) / 2), kh = new THREE.Vector3(12.4, 4.5, (AZ - FZ + 2 * WALL) / 2);
+    for (const m of [...hall.children]) {
+      if (!m.isMesh) continue;
+      const rel = new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld);
+      const g = clipGeo(m.geometry, keep.clone().multiply(rel), kh, 'in');
+      if (g) m.geometry = g;
+    }
     // a dark skirting where the lifted wall meets the floor
     for (const z of [AZ + 0.05, FZ - 0.05]) this.box(len, 0.06, 0.12, (PW + SW) / 2, 0.03, z, this.M.liner, this.decks.hall.group, { uv: false });
   }
@@ -569,7 +581,7 @@ export class Ship {
     const frame = this.kit('r_doorwall', fx + off[0], 0, fz + off[1], yaw, 1, { parent: H, env: 0.5 });
     frame.userData.nocut = true;
     const panel = new THREE.Group(); panel.userData.nonav = true; frame.add(panel);
-    frame.ready.then(() => { for (const m of [...frame.children]) X });
+    frame.ready.then(() => { for (const m of [...frame.children]) if (m.isMesh && /^(door|lock|piston)/i.test(m.material.name || '')) panel.add(m); });
     const d = { obj: panel, x, z, n, w, wall, travel: -1.5, x0: 0, open: 0, zone, key, lock: o.lock, locked: false };
     this.doors.push(d);
     // the opening, cut through both walls once the models are in
@@ -579,14 +591,16 @@ export class Ship {
       : { x, z: z + n[1] * (along[0] + along[1]) / 2, hx: across, hz: (along[1] - along[0]) / 2 };
     c.y = 1.115; c.hy = 1.085;
     this.doorways.push(c);
-    // a lined passage through the wall's thickness
-    const mid = [x + n[0] * wall / 2, z + n[1] * wall / 2], L = wall + 0.02;
+    // a lined passage through the wall's thickness and on through the room's own wall, covering the cut edges
+    const run = wall + (o.line ?? deep), mid = [x + n[0] * run / 2, z + n[1] * run / 2], L = run + 0.02;
     const bx = (a, b, cx, cy, cz) => { const m = this.box(ax ? a : b, cy[1] - cy[0], ax ? b : a, cx[0], (cy[0] + cy[1]) / 2, cx[1], this.M.liner, H, { tile: 1 }); m.receiveShadow = true; return m; };
     bx(L, w, mid, [-0.04, 0.004], 0);
     for (const s of [-1, 1]) bx(L, 0.08, ax ? [mid[0], mid[1] + s * (w / 2 + 0.04)] : [mid[0] + s * (w / 2 + 0.04), mid[1]], [0, 2.24], 0);
     bx(L, w + 0.16, mid, [2.2, 2.3], 0);
     // where the frame's 1.5 m opening is wider than the passage, close the gap at the wall face
     if (w < 1.45) for (const s of [-1, 1]) { const a = (1.5 - w) / 2 + 0.02, cc = w / 2 + a / 2 - 0.01; bx(0.06, a, ax ? [x + n[0] * 0.03, z + s * cc] : [x + s * cc, z + n[1] * 0.03], [0, 2.24], 0); }
+    // a small lamp in the passage, on the room's side: the doorway reads as a way through, not a black hole
+    this.L(zone, 0xd6e2ec, 0.9, 4.2, x + n[0] * run * 0.55, 2.05, z + n[1] * run * 0.55);
     if (o.sign) this.sign(H, o.sign, x - n[0] * 0.5, 2.62, z - n[1] * 0.5, ax ? (n[0] < 0 ? PI / 2 : -PI / 2) : PI, Math.max(1.6, o.sign.length * 0.13));
     if (o.lock) this.interact('door:' + key, x - n[0] * 0.7, 1.2, z - n[1] * 0.7, ax ? 0.4 : w, 2.0, ax ? w : 0.4, { label: o.sign });
   }
