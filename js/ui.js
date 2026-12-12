@@ -78,7 +78,16 @@ export class UI {
       if (id === 'radiators') { on = s.radiators.cmd; fault = s.radiators.jammed; }
       if (id === 'shore') on = s.shore;
       b.classList.toggle('on', on); b.classList.toggle('fault', fault);
-      if (id === 'radiators') b.textContent = 'RADIATORS ' + Math.round(s.radiators.deploy * 100) + '%';
+      if (id === 'radiators') {
+        const r = s.radiators, pct = Math.round(r.deploy * 100), pow = s.loads.radiators.on && s.loads.radiators.powered;
+        b.textContent = r.jammed ? 'RADIATORS JAMMED ' + pct + '%'
+          : r.cmd && !pow ? 'RADIATORS · NO POWER'
+          : r.cmd ? (pct >= 100 ? 'RADIATORS DEPLOYED' : 'DEPLOYING ' + pct + '%')
+          : pct > 0 ? 'RETRACTING ' + pct + '%' : 'DEPLOY RADIATORS';
+        b.classList.toggle('fault', fault || (r.cmd && !pow));
+      }
+      if ((id === 'pumpA' || id === 'pumpB') && s[id].on && !s[id].run && !(s.loads.pumps.on && s.loads.pumps.powered)) b.textContent = (id === 'pumpA' ? 'PUMP A' : 'PUMP B') + ' · NO POWER';
+      else if (id === 'pumpA' || id === 'pumpB') b.textContent = id === 'pumpA' ? 'PUMP A' : 'PUMP B';
     });
     for (const b of ['A', 'B']) {
       const bus = s.buses[b];

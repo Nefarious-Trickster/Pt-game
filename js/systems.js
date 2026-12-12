@@ -63,8 +63,9 @@ export class ShipSystems {
     L.on = on; this.emit('load', { id, on });
   }
   toggle(id) {
-    if (id === 'pumpA' || id === 'pumpB') { this[id].on = !this[id].on; this.emit('pump', { id, on: this[id].on }); return; }
-    if (id === 'radiators') { this.radiators.cmd = !this.radiators.cmd; this.emit('radiators', { cmd: this.radiators.cmd }); return; }
+    // a pump or the radiator wings bring their own drive load on with them: one button, one job
+    if (id === 'pumpA' || id === 'pumpB') { this[id].on = !this[id].on; if (this[id].on && !this.loads.pumps.on) this.setLoad('pumps', true); this.emit('pump', { id, on: this[id].on }); return; }
+    if (id === 'radiators') { this.radiators.cmd = !this.radiators.cmd; if (this.radiators.cmd && !this.loads.radiators.on) this.setLoad('radiators', true); this.emit('radiators', { cmd: this.radiators.cmd }); return; }
     if (id === 'shore') { this.shore = !this.shore; this.emit('shore', { on: this.shore }); return; }
     this.setLoad(id, !this.loads[id].on);
   }

@@ -241,9 +241,9 @@ export class Story {
       await this.until(() => s.buses.A.closed && s.buses.B.closed);
       this.obj('Open the reactor control panel (port wall, behind the cabinet).');
       await this.until(() => g.ui.engOpen);
-      this.obj('Switch on COOLANT PUMPS (Bus B), then start PUMP A and PUMP B.');
+      this.obj('Start PUMP A and PUMP B.');
       await this.until(() => s.pumpA.run && s.pumpB.run);
-      this.obj('Switch on RADIATOR DRV (Bus B), then deploy the RADIATORS.');
+      this.obj('Click DEPLOY RADIATORS and wait for them to reach 100%.');
       await this.until(() => s.radiators.deploy > 0.95);
       this.obj('Withdraw the control rods to about 35%.');
       await this.until(() => s.rodCmd >= 30);
@@ -449,7 +449,7 @@ export class Story {
       g.player.addShake(0.4);
       g.audio.setMood('tension', 3);
       await this.wait(3);
-      this.obj('A radiator wing jammed half shut. Crank it out by hand (Engineering, aft wall). Pull the rods in until it\'s fixed.');
+      this.obj('A radiator wing jammed half shut. Crank it out by hand (Engineering, starboard wall beside the reactor). Pull the rods in until it\'s fixed.');
       await this.until(() => !s.radiators.jammed);
       g.audio.setMood('calm', 8);
       this.obj('Continue to Ys.');

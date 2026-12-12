@@ -194,7 +194,7 @@ export class Ship {
       m.traverse(o => {
         if (!o.isMesh) return;
         o.castShadow = o.receiveShadow = true;
-        for (const mt of Array.isArray(o.material) ? o.material : [o.material]) { mt.envMap = this.envMap; mt.envMapIntensity = 0.7; if (mt.map) mt.map.anisotropy = 8; }
+        for (const mt of Array.isArray(o.material) ? o.material : [o.material]) { mt.envMap = this.envMap; mt.userData.env0 = 0.7; mt.envMapIntensity = 0.7 * (this._ek ?? 1); if (!this.kitMats.includes(mt)) this.kitMats.push(mt); if (mt.map) mt.map.anisotropy = 8; }
       });
       g.add(m);
     }).catch(e => console.warn(name, e));
@@ -219,14 +219,21 @@ export class Ship {
     // lights stay in their own zone (walls do not stop a point light): the concourse's big lamps light only the concourse
     const lit = z => !z || z === this.active || (z !== 'hall' && this.decks[z]?.group.visible);
     for (const v of vs) { const d = v.position.distanceTo(cam); v.score = v.intensity > 0.001 && lit(v.zone) ? d - v.distance * 0.35 : 1e9; }
-    vs.sort((a, b) => a.score - b.score);
-    for (let i = 0; i < vs.length; i++) {
-      const v = vs[i], on = i < POOL && v.score < 1e9;
-      v.w = on ? Math.min(1, v.w + dt * 3) : 0;
-    }
+    // the lamps that matter most get a slot; a lamp that loses its place fades out in its slot rather than vanishing,
+    // and a newcomer waits for a free slot and fades in (no popping as you walk)
+    const want = new Set(vs.filter(v => v.score < 1e9).sort((a, b) => a.score - b.score).slice(0, POOL));
+    const slots = this.slots ||= new Array(POOL).fill(null);
+    const cut = this._lastCam && this._lastCam.distanceToSquared(cam) > 9; (this._lastCam ||= new THREE.Vector3()).copy(cam);
+    if (cut) { slots.fill(null); let i = 0; for (const v of want) { slots[i++] = v; v.w = 1; } }
     for (let i = 0; i < POOL; i++) {
-      const l = this.pool[i], v = vs[i];
-      if (v && v.score < 1e9) { l.position.copy(v.position); l.color.copy(v.color); l.intensity = v.intensity * v.w; l.distance = v.distance; l.decay = v.decay; }
+      const v = slots[i]; if (!v) continue;
+      if (want.has(v)) { v.w = Math.min(1, v.w + dt * 2.5); want.delete(v); }
+      else { v.w = Math.max(0, v.w - dt * 2.5); if (v.w <= 0) slots[i] = null; }
+    }
+    for (const v of want) { const i = slots.indexOf(null); if (i < 0) break; slots[i] = v; v.w = 0; }
+    for (let i = 0; i < POOL; i++) {
+      const l = this.pool[i], v = slots[i];
+      if (v) { l.position.copy(v.position); l.color.copy(v.color); l.intensity = v.intensity * v.w; l.distance = v.distance; l.decay = v.decay; }
       else l.intensity = 0;
     }
     const bs = this.beacons.slice().sort((a, b) => a.b.position.distanceToSquared(cam) - b.b.position.distanceToSquared(cam));
@@ -260,13 +267,18 @@ export class Ship {
     if (opts.room) (this.roomKits[opts.room] ||= []).push(g);
     g.ready = mergedModel(name).then(parts => {
       for (const { geo, mat } of parts) {
-        mat.envMap = this.envMap; mat.envMapIntensity = opts.env ?? 0.32; mat.userData.env0 = mat.envMapIntensity;
+        mat.envMap = this.envMap; mat.userData.env0 = opts.env ?? 0.32; mat.envMapIntensity = mat.userData.env0 * (this._ek ?? 1); // models that load late still follow the power state
         if (!this.kitMats.includes(mat)) this.kitMats.push(mat);
         if (opts.double) mat.side = THREE.DoubleSide;
         if (mat.map) mat.map.anisotropy = 8;
         if (mat.emissive && !mat.userData.glow && (mat.emissive.r + mat.emissive.g + mat.emissive.b) > 0.01) { mat.userData.glow = mat.emissiveIntensity ?? 1; (this.glowMats ||= []).push(mat); }
         const m = new THREE.Mesh(geo, mat); m.castShadow = opts.cast !== false; m.receiveShadow = true;
         m.userData.kit = name; g.add(m);
+      }
+      if (opts.center) { // pivot at the footprint centre, base on y 0 (shared geometry, so offset the meshes)
+        const bb = new THREE.Box3(); for (const { geo } of parts) { geo.boundingBox || geo.computeBoundingBox(); bb.union(geo.boundingBox); }
+        const c = bb.getCenter(new THREE.Vector3());
+        for (const m of g.children) m.position.set(-c.x, -bb.min.y, -c.z);
       }
       opts.onLoad && opts.onLoad(g, parts);
       return g;
@@ -340,9 +352,9 @@ export class Ship {
     // corridor with the junction box
     this.kit('m_corr', 0.125, 0.0723, 1.79, -PI / 2, 1, { parent: E });
     for (const z of [1.5, 5.5, 9.5, 13.2]) this.L('eng', 0xcfe2ff, 1.3, 4.5, 0, 2.75, z);
-    this.junction = this.prop('powerbox', 0.856, 1.05, 13.5, -PI / 2, 1.0, E);
-    this.firePos = new THREE.Vector3(0.72, 1.2, 13.5);
-    this.interact('fire', 0.55, 1.2, 13.5, 0.8, 1.4, 1.2, { label: 'Fight the fire', hold: 4 });
+    this.junction = this.prop('powerbox', 1.066, 1.05, 13.15, -PI / 2, 1.0, E);
+    this.firePos = new THREE.Vector3(0.93, 1.2, 13.15);
+    this.interact('fire', 0.76, 1.2, 13.15, 0.8, 1.4, 1.2, { label: 'Fight the fire', hold: 4 });
     A.engEntryZ = 15.2; A.leaveEngZ = 11.8; A.engSpawn = new THREE.Vector3(0, 0, 16.2);
     // engineering hall, reactor at the aft end
     const ES = 0.0807;
@@ -358,31 +370,39 @@ export class Ship {
     A.reactor = new THREE.Vector3(0, 2, 30.9);
     this.pumpParts = {};
     for (const [id, z] of [['A', 18.775], ['B', 23.8]]) {
-      const g = new THREE.Group(); g.position.set(0.79, 0, z); E.add(g);
+      const g = new THREE.Group(); g.position.set(0.96, 0, z); E.add(g);
       const body = new THREE.Group(); g.add(body);
       this.kit('m_power', 0, 0, 0, -PI / 2, 0.0023, { parent: body, env: 0.3 });
-      const lamp = this.lamp(0.565, 0.6, z - 0.8, 0.035);
+      const lamp = this.lamp(0.735, 0.6, z - 0.8, 0.035);
       const fan = new THREE.Object3D(); g.add(fan);
       this.pumpParts[id] = { fan, lamp, body };
     }
-    this.valveWheel = this.kit('m_valve', 1.35, 0, 20.55, 0, 1.0, { parent: E });
+    this.valveWheel = this.kit('m_valve', 1.42, 0, 20.55, 0, 1.0, { parent: E, center: true });
     this.interact('valveA', 1.3, 0.6, 20.55, 0.6, 1.2, 0.6, { label: 'Bleed pump A', hold: 3.5 });
-    this.crank = this.kit('m_valve', 1.35, 0, 27.4, 1.2, 1.15, { parent: E });
+    this.crank = this.kit('m_valve', 1.42, 0, 27.4, 1.2, 1.15, { parent: E, center: true });
     this.interact('crank', 1.3, 0.6, 27.4, 0.6, 1.2, 0.6, { label: 'Crank radiator wing', hold: 6 });
+    M.cabinet = pbr('MetalPlates004', { repeat: [1.5, 1.5], color: 0xc4cad0, roughness: 0.62, metalness: 0.12, envMap: this.envMap, envMapIntensity: 0.3 });
+    M.cabinet.userData.env0 = 0.3; this.kitMats.push(M.cabinet);
+    for (const [x0, x1, y1, z0, z1] of [[-2.30, -1.575, 1.9, 17.89, 22.29], [-2.30, -1.865, 2.3, 23.09, 24.91]]) {
+      const c = new THREE.Mesh(new THREE.BoxGeometry(x1 - x0, y1, z1 - z0), M.cabinet);
+      c.position.set((x0 + x1) / 2, y1 / 2, (z0 + z1) / 2); c.castShadow = c.receiveShadow = true; E.add(c);
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.03, z1 - z0 - 0.04), M.cabTrim ||= new THREE.MeshBasicMaterial({ color: new THREE.Color(1.2, 0.55, 0.12) }));
+      trim.position.set(x1 + 0.005, y1 - 0.06, (z0 + z1) / 2); trim.userData.noShadow = true; E.add(trim);
+    }
     this.breakers = {};
     for (const [b, z] of [['A', 18.9], ['B', 21.3]]) {
       this.kit('m_wallcon', -1.42, 1.3, z, PI / 2, 0.75, { parent: E });
       const handle = new THREE.Object3D(); handle.position.set(-1.25, 1.1, z); E.add(handle);
-      const lamp = this.lamp(-1.24, 1.82, z, 0.04);
+      const lamp = this.lamp(-1.245, 1.66, z + 0.62, 0.025);
       this.breakers[b] = { handle, lamp };
       this.interact('breaker' + b, -1.2, 1.3, z, 0.5, 1.0, 1.4, { label: 'Breaker ' + b });
     }
     this.engLocalScreen = this.monitor(1.5, 0.86, -1.84, 1.75, 24.0, PI / 2, [768, 440]);
     this.interact('engLocal', -1.2, 1.5, 24.0, 0.8, 1.4, 1.6, { label: 'Reactor control panel' });
     A.engLocalEye = new THREE.Vector3(-0.6, 1.7, 24.0); A.engLocalYaw = PI / 2;
-    this.kit('m_column', -1.338, 0, 27.0, 0, 0.6, { env: 0.3, parent: E });
+    this.kit('m_column', -1.478, 0, 27.0, 0, 0.6, { env: 0.3, parent: E });
     this.battLeds = [];
-    for (let r = 0; r < 12; r++) for (let c = 0; c < 2; c++) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.025, 0.05), M.ledG); l.position.set(-0.975, 0.55 + r * 0.06, 26.62 + c * 0.07); l.userData.noShadow = true; E.add(l); this.battLeds.push(l); }
+    for (let r = 0; r < 12; r++) for (let c = 0; c < 2; c++) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.025, 0.05), M.ledG); l.position.set(-1.115, 0.55 + r * 0.06, 26.62 + c * 0.07); l.userData.noShadow = true; E.add(l); this.battLeds.push(l); }
     this.L('eng', 0xcfe0f0, 1.4, 6, 0, 3.7, 17.0);
     this.L('eng', 0xcfe0f0, 1.2, 6, 0, 3.7, 22.0);
     this.L('eng', 0xffc890, 0.7, 3.5, 1.0, 1.5, 19.5);
@@ -422,7 +442,9 @@ export class Ship {
     // =========================================================== CAPTAIN'S QUARTERS: port, amidships
     const QX = 100;
     const Q = this.island('quarters'); this._cur = Q;
-    this.kit('r_quarters', QX, 0, 0, 0, 1, { parent: Q, env: 0.35 });
+    // the source's wall material has a black base colour (only its light strips showed) and strips bright enough to glare
+    const qWalls = (g, parts) => { for (const { mat } of parts) if (mat.name === 'Walls') { mat.color.set(0x8a8a8a); mat.userData.glow = 0.12; mat.emissiveIntensity = Math.min(mat.emissiveIntensity, 0.12); } };
+    this.kit('r_quarters', QX, 0, 0, 0, 1, { parent: Q, env: 0.35, onLoad: qWalls });
     A.wakeCam = new THREE.Vector3(QX + 0.2, 0.86, -2.2);
     A.wakeYaw = 2.3;
     A.wakeUp = { x: QX - 0.4, z: -0.7, yaw: PI / 2 + 0.3 };
@@ -457,7 +479,7 @@ export class Ship {
     for (const [id, z] of [['cabinA', -12.2 + 1.6], ['cabinB', 6 + 1.6]]) {
       const C = this.island(id); this._cur = C;
       const cx = SW + SWALL + 4.06;   // the cabin turned to face the concourse: its door (model x +4.06) on the starboard wall
-      this.kit('r_quarters', cx, 0, z, PI, 1, { parent: C, env: 0.35 });
+      this.kit('r_quarters', cx, 0, z, PI, 1, { parent: C, env: 0.35, onLoad: qWalls });
       this.L(id, 0xffcf9a, 2.4, 6, cx + 3.2, 2.4, z + 1.2);
       this.L(id, 0xffe2c0, 2.0, 5, cx + 0.5, 2.5, z + 1.0);
       this.L(id, 0xffd8b0, 1.6, 5, cx - 2.2, 2.5, z - 1.6);
@@ -680,7 +702,7 @@ export class Ship {
     const bb = geo.boundingBox || (geo.computeBoundingBox(), geo.boundingBox);
     const vertical = (bb.max.y - bb.min.y) > 0.3;
     const mat = pbr('MetalPlates004', { color: 0xa9b0b6, repeat: 0.55, roughness: 0.55, metalness: 0.35, envMap: this.envMap, envMapIntensity: 0.7 });
-    mat.side = THREE.DoubleSide;
+    mat.side = THREE.DoubleSide; mat.userData.env0 = 0.7; mat.envMapIntensity = 0.7 * (this._ek ?? 1); this.kitMats.push(mat);
     const u = { uOpen: { value: 0 }, uY0: { value: vertical ? bb.min.y : bb.min.x }, uY1: { value: vertical ? bb.max.y : bb.max.x }, uAxis: { value: vertical ? 1 : 0 } };
     mat.userData.u = u;
     mat.onBeforeCompile = sh => {
@@ -939,7 +961,10 @@ export class Ship {
     if (ek !== this._ek) { this._ek = ek; for (const m of this.kitMats) m.envMapIntensity = m.userData.env0 * ek; }
     for (const m of this.signs || []) m.material.color.setScalar(emerg ? 0.35 : 1.6 * gk);
     if (this.fill) {
-      this.fill.intensity = (ISL[this.active]?.fill || 0.1) * k * (emerg ? 0.12 : gk);
+      // ease between zones so stepping through a doorway does not snap the room's ambient level
+      const fillT = (ISL[this.active]?.fill || 0.1) * k * (emerg ? 0.12 : gk);
+      this._fill = this._fill === undefined ? fillT : this._fill + (fillT - this._fill) * Math.min(1, dt * 2.2);
+      this.fill.intensity = this._fill;
       this.fill.color.set(0xc4d4e2); if (emerg) this.fill.color.lerp(amber, 0.7);
       this.fill.groundColor.set(ISL[this.active]?.ground ?? 0x1c1f22);
     }

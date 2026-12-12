@@ -406,6 +406,7 @@ class Game {
   frame() {
     const raw = this.clock.getDelta();
     let dt = Math.min(0.05, raw);
+    this.rawDt = Math.min(0.25, raw); // a slow frame still counts in full for the ship's systems (up to a quarter second)
     const time = this.clock.elapsedTime;
     if (!this.paused && !this.over) this.step(dt);
     else if (this.paused) dt = 0;
@@ -457,7 +458,9 @@ class Game {
     } else flight.input.set(0, 0, 0);
     if (this.maxThrottle != null) sys.throttleCmd = Math.min(sys.throttleCmd, this.maxThrottle);
 
-    sys.step(dt);
+    // the reactor, pumps and radiators keep real time on slow machines: step them in slices of at most 0.05 s
+    for (let left = dt > 0 ? Math.max(dt, this.rawDt || dt) : 0; left > 1e-6; left -= 0.05) sys.step(Math.min(0.05, left));
+    if (dt === 0) sys.step(0);
     flight.update(dt, sys, this.ship, this.audio, (s, d) => this.onImpact(s, d));
     const crash = flight.crashCheck();
     if (crash) this.gameOver('IMPACT', crash === 'planet' ? 'The Wren went into Calder\'s atmosphere.' : 'The Wren hit the surface of Ys.');
@@ -468,6 +471,9 @@ class Game {
       const want = insideNow ? 2.7 * this.ship.deckOpen() : 2.7;
       sun.intensity = want;
       if (insideNow) { const f = this.camera.position; sun.position.add(f); sun.target.position.copy(f); }
+      // the station's floodlight would shine straight through the hull: it only exists for the outside views
+      for (const l of this.world.stationLights || []) l.visible = !insideNow;
+      if (this.world.planetshine) this.world.planetshine.intensity = insideNow ? 0.12 * this.ship.deckOpen() : 0.12;
     }
     // soft fill from the camera side when looking at the ship from outside
     const fill = this.world.fill;
