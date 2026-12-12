@@ -3,22 +3,21 @@ import { pbr, swapEnv, loadGLTF, bakeGeometry } from './materials.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { panelTexture } from './world.js';
 import { LOGV_PARS, LOGV, LOGF_PARS, LOGF, NOISE } from './shaders.js';
+import { clipGeo, boxSpace } from './geomcut.js';
 
 // Ship-local frame: +y up, -z forward, floor at y=0. Metres.
 // Decks: each sits at its own x offset in ship space, far enough apart that they never see each other.
+// Zones of the ship: [x0, x1, z0, z1] in ship space. The concourse runs fore-aft; the rest open off it.
 export const ISL = {
-  bridge:   { x: 60,  code: 'D1', name: 'Bridge', fill: 0.35 },
-  quarters: { x: 100, code: 'D2', name: "Captain's Quarters", fill: 0.45 },
-  lounge:   { x: 130, code: 'D2', name: 'Observation Lounge', fill: 0.3 },
-  hall:     { x: 200, code: 'D4', name: 'Main Concourse', fill: 2.2, ground: 0x6a7078 },
-  eng:      { x: 0,   code: 'D6', name: 'Engineering', fill: 0.12 },
+  hall:     { name: 'Main Concourse', fill: 2.2, ground: 0x6a7078, box: [190.4, 210.63, -25.5, 51.67] },
+  bridge:   { name: 'Bridge', fill: 0.35, box: [175, 190.4, -29, -8.5] },
+  quarters: { name: "Captain's Quarters", fill: 0.45, box: [181, 190.4, -2.4, 4.4] },
+  lounge:   { name: 'Observation Lounge', fill: 0.3, box: [175, 190.4, 4.4, 17.3] },
+  eng:      { name: 'Engineering', fill: 0.12, box: [196, 205, 51.67, 92.5] },
+  cabinA:   { name: 'Crew Cabin 1', fill: 0.4, box: [210.63, 220, -14, -7.06] },
+  datacore: { name: 'Data Core', fill: 0.3, box: [210.63, 222, -7.06, -1.5] },
+  cabinB:   { name: 'Crew Cabin 2', fill: 0.4, box: [210.63, 220, 4.4, 11.5] },
 };
-// decks that exist on the ship but are not open yet (shown on the lift panel)
-export const SEALED = [
-  { after: 'lounge', code: 'D3', name: 'Crew Habitat' },
-  { after: 'hall', code: 'D5', name: 'Cargo & Hangar' },
-  { after: 'eng', code: 'D7', name: 'Drive Section' },
-];
 
 const tv = new THREE.Vector3();
 
@@ -105,7 +104,7 @@ export class Ship {
     this.alarm = 0; this.time = 0;
     this._materials(renderer);
     this.kits = []; this.roomKits = {}; this.kitMats = [];
-    this._interior(); this._buildPool(); this.loadNav(); this.setDeck('eng');
+    this._interior(); this._buildPool(); this.loadNav(); this.setDeck('quarters');
     this._exterior();
     swapEnv(renderer, 'aircraft_workshop_01_1k', this.envMap, [this.interior, this.exterior], env => { this.envMap = env; });
     this.interior.traverse(o => { if (o.isMesh && !o.userData.noShadow) { o.castShadow = true; o.receiveShadow = true; } });
@@ -215,9 +214,11 @@ export class Ship {
     if (!this.pool) return;
     const cam = this.interior.worldToLocal(camera.getWorldPosition(tv));
     // only the deck the camera is on is drawn
-    if (this.interior.visible) { const d = this.deckAt(cam.x); if (d !== this.active) this.setDeck(d); }
+    if (this.interior.visible) this.setDeck(this.deckAt(cam.x, cam.z));
     const vs = this.vlights;
-    for (const v of vs) { const d = v.position.distanceTo(cam); v.score = v.intensity > 0.001 ? d - v.distance * 0.35 : 1e9; }
+    // lights stay in their own zone (walls do not stop a point light): the concourse's big lamps light only the concourse
+    const lit = z => !z || z === this.active || (z !== 'hall' && this.decks[z]?.group.visible);
+    for (const v of vs) { const d = v.position.distanceTo(cam); v.score = v.intensity > 0.001 && lit(v.zone) ? d - v.distance * 0.35 : 1e9; }
     vs.sort((a, b) => a.score - b.score);
     for (let i = 0; i < vs.length; i++) {
       const v = vs[i], on = i < POOL && v.score < 1e9;
@@ -273,7 +274,7 @@ export class Ship {
     return g;
   }
   L(room, color, intensity, dist, x, y, z) {
-    const l = this.vlight(color, intensity, dist); l.position.set(x, y, z);
+    const l = this.vlight(color, intensity, dist); l.position.set(x, y, z); l.zone = room;
     l.userData.base = { color: new THREE.Color(color), intensity };
     (this.lights[room] ||= []).push(l); return l;
   }
@@ -291,35 +292,49 @@ export class Ship {
   // a sliding panel inside a module: slides along the module's local x
   slider(obj, x, z, travel) { this.doors.push({ obj, x, z, travel, x0: obj.position.x, w: 1.4, open: 0 }); }
 
-  // ---------------------------------------------------------------- decks
-  // The ship is a set of decks ("islands"), each a group of downloaded rooms placed side by side in ship
-  // space far enough apart that they never meet. Only the deck you are on is drawn. Lifts move you between
-  // them. Every deck is wrapped in a dark hull shell so a seam in a model never shows space, and real
-  // windows punch through that shell with a stencil, behind armoured shutters.
+  // ---------------------------------------------------------------- zones
+  // One walkable ship. The main concourse runs fore-aft down the middle; every room opens off it through a real
+  // doorway: a frame and sliding door on the concourse side, an opening cut through both walls, and a lined
+  // passage through the wall's thickness. Each room is laid out in the frame it was modelled in, then moved
+  // into place beside its door. Only the zone you are in is drawn, plus whatever an open door lets you see.
   island(id) {
     const def = ISL[id];
     const g = new THREE.Group(); g.name = 'deck:' + id; this.interior.add(g);
-    this.decks[id] = { id, def, group: g, kits: [], windows: [], lights: [], hasSun: false };
+    const [x0, x1, z0, z1] = def.box;
+    this.decks[id] = { id, def, group: g, kits: [], windows: [], lights: [], hasSun: false, bounds: new THREE.Box3(new THREE.Vector3(x0, -1, z0), new THREE.Vector3(x1, 7, z1)) };
     return g;
+  }
+  // move a zone built in its own frame into place (children, lights, windows, sliding doors and any anchors given)
+  place(id, dx, dz, pts = []) {
+    const D = this.decks[id];
+    for (const c of D.group.children) { c.position.x += dx; c.position.z += dz; }
+    for (const l of this.lights[id] || []) { l.position.x += dx; l.position.z += dz; }
+    for (const w of D.windows) { w.center.x += dx; w.center.z += dz; }
+    for (const d of this.doors) if (d.obj.parent === D.group) { d.x += dx; d.z += dz; d.x0 += dx; }
+    for (const p of pts) { p.x += dx; p.z += dz; }
   }
   _interior() {
     const M = this.M, A = this.anchors = {};
     M.bezel = new THREE.MeshStandardMaterial({ color: 0x0c0e10, roughness: 0.35, metalness: 0.6 });
+    M.liner = pbr('PaintedMetal012', { repeat: [1, 1], color: 0x4a5058, roughness: 0.6, envMap: this.envMap, envMapIntensity: 0.35 });
+    M.liner.userData.env0 = 0.35; this.kitMats.push(M.liner);
     const PI = Math.PI;
     this.decks = {};
-    this.lifts = [];
+    this.doorways = [];
+    this.beacons = [];
+    // the concourse: inner faces of its port and starboard walls, its centre line, fore and aft bulkheads
+    const PW = 192.07, SW = 208.99, HC = 200.6, FZ = -25.5, AZ = 50, WALL = 1.67, SWALL = 1.64;
 
-    // =========================================================== ENGINEERING DECK (D6), at the ship origin
+    // =========================================================== ENGINEERING: aft, through the bulkhead at the end of the concourse
     const E = this.island('eng'); this._cur = E;
-    // crew rest / locker module: its fore door is the deck's lift
-    const crew = this.kit('m_module', -0.47, 0.2607, -2.07, 0, 1, { parent: E });
-    this.kit('m_moddoor', 0, 0, 0, 0, 1, { parent: crew, double: true });
-    this.lift('eng', new THREE.Vector3(0, 0, -5.0), PI, new THREE.Vector3(0, 1.2, -5.95), 1.6, 'Lift');
-    this.extinguisher = new THREE.Group(); this.extinguisher.position.set(1.25, 0, -4.95); E.add(this.extinguisher);
+    // crew rest / locker module: its fore door opens onto the concourse. It sits hard against the corridor so the floors meet
+    const CZ = 0.32;
+    this.kit('m_module', -0.47, 0.2607, -2.07 + CZ, 0, 1, { parent: E });
+    this.extinguisher = new THREE.Group(); this.extinguisher.position.set(1.25, 0, -4.95 + CZ); E.add(this.extinguisher);
     this.prop('extinguisher', 0, 0, 0, -PI / 2, 1.1, this.extinguisher);
-    this.interact('extinguisher', 1.25, 0.5, -4.95, 0.6, 1.0, 0.6, { label: 'Take extinguisher' });
-    this.L('eng', 0xffd9b0, 2.2, 6, 0, 2.35, -3.0);
-    this.L('eng', 0xffb070, 0.9, 2.6, -1.5, 1.5, -2.3);
+    this.interact('extinguisher', 1.25, 0.5, -4.95 + CZ, 0.6, 1.0, 0.6, { label: 'Take extinguisher' });
+    this.L('eng', 0xffd9b0, 2.2, 6, 0, 2.35, -3.0 + CZ);
+    this.L('eng', 0xffb070, 0.9, 2.6, -1.5, 1.5, -2.3 + CZ);
     // corridor with the junction box
     this.kit('m_corr', 0.125, 0.0723, 1.79, -PI / 2, 1, { parent: E });
     for (const z of [1.5, 5.5, 9.5, 13.2]) this.L('eng', 0xcfe2ff, 1.3, 4.5, 0, 2.75, z);
@@ -370,17 +385,14 @@ export class Ship {
     this.L('eng', 0xcfe0f0, 1.2, 6, 0, 3.7, 22.0);
     this.L('eng', 0xffc890, 0.7, 3.5, 1.0, 1.5, 19.5);
     this.L('eng', 0xffb070, 0.8, 3, -1.0, 1.6, 24.0);
-    this.beacons = [];
-    for (const [x, y, z] of [[0, 2.76, -5.0], [0, 2.81, 2.0], [0, 4.4, 18.0], [0, 4.4, 28.0]]) this.beacon(E, x, y, z);
-    this.shell('eng', -3.2, 3.2, -0.6, 5.6, -7.4, 34.2);
+    for (const [x, y, z] of [[0, 2.76, -5.0 + CZ], [0, 2.81, 2.0], [0, 4.4, 18.0], [0, 4.4, 28.0]]) this.beacon(E, x, y, z);
+    // the module's fore face (model z -6.06) meets the outer face of the aft bulkhead
+    { const dz = AZ + WALL + 6.06 - CZ; this.place('eng', HC, dz, [A.engSpawn, A.reactor, A.engLocalEye, this.firePos]); A.engEntryZ += dz; A.leaveEngZ += dz; }
 
-    // =========================================================== BRIDGE (D1): grand command deck, viewport forward
-    const BX = ISL.bridge.x;
+    // =========================================================== BRIDGE: forward, port side
+    const BX = 60;
     const B = this.island('bridge'); this._cur = B;
     this.kit('r_bridge', BX - 0.53, 0, 0, 0, 1, { parent: B, env: 0.45, onLoad: (g, parts) => this._kitWindows('bridge', g, parts, new THREE.Vector3(0, 0, -1)) });
-    // the starboard door at the end of the cross aisle is the lift
-    this.lift('bridge', new THREE.Vector3(BX + 4.4, 0, -5.3), PI / 2, new THREE.Vector3(BX + 5.3, 1.2, -5.3), 1.6, 'Lift');
-    // helm: centre chair at the forward stations
     A.helmEye = new THREE.Vector3(BX, 1.42, -15.05); A.helmStand = new THREE.Vector3(BX, 0, -13.6);
     A.bridgeSpawn = new THREE.Vector3(BX, 0, -9.0);
     this.helmScreens = [
@@ -402,13 +414,13 @@ export class Ship {
     this.L('bridge', 0xdbe6ee, 1.8, 8, BX, 2.9, -16.5);
     this.L('bridge', 0x9fd6ff, 0.8, 3, BX, 1.3, -16.4);
     this.beacon(B, BX, 3.1, -6.0);
-    this.shell('bridge', BX - 7.4, BX + 7.6, -1.6, 5.0, -21.4, 1.6);
+    // its starboard door (model x BX+5.11, z -5.25) opens onto the concourse
+    this.place('bridge', PW - WALL - (BX + 5.11), -14 + 5.25, [A.helmEye, A.helmStand, A.bridgeSpawn, A.engBridgeEye, A.commsView.from, A.commsView.to, A.commsView.look]);
 
-    // =========================================================== CAPTAIN'S QUARTERS (D2)
-    const QX = ISL.quarters.x;
+    // =========================================================== CAPTAIN'S QUARTERS: port, amidships
+    const QX = 100;
     const Q = this.island('quarters'); this._cur = Q;
     this.kit('r_quarters', QX, 0, 0, 0, 1, { parent: Q, env: 0.35 });
-    this.lift('quarters', new THREE.Vector3(QX + 3.3, 0, 1.6), PI / 2, new THREE.Vector3(QX + 3.95, 1.1, 1.6), 1.4, 'Door');
     A.wakeCam = new THREE.Vector3(QX + 0.2, 0.86, -2.2);
     A.wakeYaw = 2.3;
     A.wakeUp = { x: QX - 0.4, z: -0.7, yaw: PI / 2 + 0.3 };
@@ -419,55 +431,46 @@ export class Ship {
     this.L('quarters', 0xffe2c0, 2.4, 5, QX - 0.5, 2.5, -1.0);
     this.L('quarters', 0xffd8b0, 2.0, 5, QX + 2.2, 2.5, 1.6);
     this.L('quarters', 0x8fc8ff, 0.5, 3, QX + 0.4, 1.2, -0.3);
-    this.shell('quarters', QX - 5.6, QX + 4.7, -0.6, 3.6, -4.1, 3.4);
+    this.place('quarters', PW - WALL - (QX + 4.06), 3 - 1.6, [A.wakeCam, A.wakeUp]);
 
-    // =========================================================== OBSERVATION LOUNGE (D2): a wall of windows
-    const LX = ISL.lounge.x;
+    // =========================================================== OBSERVATION LOUNGE: port, aft of the quarters, a wall of windows
+    const LX = 118;
     const Lg = this.island('lounge'); this._cur = Lg;
-    this.kit('r_lounge', LX - 12, 0, 0, 0, 1, { parent: Lg, env: 0.5 });
-    // window wall: the port side bays (model x≈8.5). One plane behind the bays, one over the curve into the ceiling
+    this.kit('r_lounge', LX, 0, 0, 0, 1, { parent: Lg, env: 0.5 });
+    // window wall: the port side bays (model x≈8.5). One pane behind the bays, one over the curve into the ceiling
     {
-      const x = LX - 12 + 8.42;
+      const x = LX + 8.42;
       const wall = new THREE.PlaneGeometry(11.6, 3.4); wall.rotateY(PI / 2); wall.translate(x, 1.7, -6.8);
       this.addWindow('lounge', wall, new THREE.Vector3(-1, 0, 0));
       const top = new THREE.PlaneGeometry(1.6, 11.6); top.rotateX(-PI / 2); top.translate(x + 0.8, 3.35, -6.8);
       this.addWindow('lounge', top, new THREE.Vector3(0, 1, 0));
     }
-    A.loungeView = { from: new THREE.Vector3(LX - 12 + 13.5, 2.2, -11.5), to: new THREE.Vector3(LX - 12 + 13.0, 2.0, -9.5), look: new THREE.Vector3(LX - 12 + 8.6, 1.6, -5.5) };
-    this.lift('lounge', new THREE.Vector3(LX - 12 + 13.2, 0, -2.4), PI / 2, new THREE.Vector3(LX - 12 + 14.1, 1.1, -2.4), 1.2, 'Door');
-    this.L('lounge', 0xfff0dc, 1.6, 7, LX - 12 + 11.5, 2.9, -4.0);
-    this.L('lounge', 0xfff0dc, 1.6, 7, LX - 12 + 11.5, 2.9, -9.5);
-    this.L('lounge', 0x9fc8ff, 0.6, 4, LX - 12 + 9.4, 1.0, -6.8);
-    this.shell('lounge', LX - 12 + 7.4, LX - 12 + 16.4, -0.6, 4.4, -14.2, 0.6);
+    A.loungeView = { from: new THREE.Vector3(LX + 13.2, 2.0, -11.4), to: new THREE.Vector3(LX + 12.8, 1.9, -9.6), look: new THREE.Vector3(LX + 8.6, 1.6, -5.5) };
+    this.L('lounge', 0xfff0dc, 1.6, 7, LX + 11.5, 2.9, -4.0);
+    this.L('lounge', 0xfff0dc, 1.6, 7, LX + 11.5, 2.9, -9.5);
+    this.L('lounge', 0x9fc8ff, 0.6, 4, LX + 9.4, 1.0, -6.8);
+    this.place('lounge', PW - WALL - (LX + 14.49), 10.5 + 7, [A.loungeView.from, A.loungeView.to, A.loungeView.look]);
 
-    // =========================================================== MAIN CONCOURSE (D4): 80 m cargo hall
-    const HX = ISL.hall.x;
-    const H = this.island('hall'); this._cur = H;
-    // model x runs aft along ship z; model z (-17.4 .. 0.2) runs across
-    this.kit('r_hall', HX - 8.6, 0.1, 0, -PI / 2, 1, { parent: H, env: 0.4 });
-    // end walls, cut from a length of the hall's own side wall
-    // the hall runs x 192.7..208.5 (centre HC); its fore end is at z -25.5, and it is closed off aft at z 50
-    const HC = HX + 0.6, FZ = -25.5, AZ = 50;
-    // end walls, cut from a length of the hall's own side wall (its inner face is at local z -0.6)
-    this.kit('r_hallcap', HC + 19.6, 0.1, FZ - 0.6, PI, 1, { parent: H, env: 0.4 });
-    this.kit('r_hallcap', HC - 19.6, 0.1, AZ + 0.6, 0, 1, { parent: H, env: 0.4 });
-    // lifts: main lift forward, engineering service lift aft
-    this.kit('r_door', HC, 0.1, FZ + 0.25, -PI / 2, 2.5, { parent: H, env: 0.6 });
-    this.sign(H, 'MAIN LIFT', HC, 3.25, FZ + 0.32, 0, 2.2);
-    this.lift('hall', new THREE.Vector3(HC, 0, FZ + 2.2), PI, new THREE.Vector3(HC, 1.2, FZ + 0.6), 1.8, 'Main lift');
-    // aft, the hall narrows behind a slanted bulkhead: the service lift sits in the port corner
-    const AX = 196.6;
-    this.kit('r_door', AX, 0.1, AZ - 0.25, PI / 2, 2.5, { parent: H, env: 0.6 });
-    this.sign(H, 'SERVICE LIFT  ·  ENGINEERING', AX, 3.25, AZ - 0.32, PI, 3.6);
-    this.lift('hallAft', new THREE.Vector3(AX, 0, AZ - 2.2), 0, new THREE.Vector3(AX, 1.2, AZ - 0.6), 1.8, 'Service lift');
-    // sealed doors: the rest of the ship, for later
-    const doors = [['MED BAY', -1, -9], ['HYDROPONICS', 1, -9], ['CREW MESS', -1, 12.5], ['ARMORY', 1, 12.5], ['HANGAR', 1, 3.8], ['CARGO 2', -1, 42]];
-    for (const [name, side, z] of doors) {
-      const x = side < 0 ? 192.55 : 208.65;
-      this.kit('r_doorwall', x, 0.1, z, side < 0 ? PI / 2 : -PI / 2, 1, { parent: H, env: 0.5 });
-      this.sign(H, name, x - side * 0.14, 2.75, z, side < 0 ? PI / 2 : -PI / 2, 1.6);
-      this.interact('sealed:' + name, x - side * 0.4, 1.2, z, 0.5, 2.0, 1.6, { label: name + ' · sealed' });
+    // =========================================================== STARBOARD: two crew cabins and the data core
+    for (const [id, z] of [['cabinA', -12.2 + 1.6], ['cabinB', 6 + 1.6]]) {
+      const C = this.island(id); this._cur = C;
+      const cx = SW + SWALL + 4.06;   // the cabin turned to face the concourse: its door (model x +4.06) on the starboard wall
+      this.kit('r_quarters', cx, 0, z, PI, 1, { parent: C, env: 0.35 });
+      this.L(id, 0xffcf9a, 2.4, 6, cx + 3.2, 2.4, z + 1.2);
+      this.L(id, 0xffe2c0, 2.0, 5, cx + 0.5, 2.5, z + 1.0);
+      this.L(id, 0xffd8b0, 1.6, 5, cx - 2.2, 2.5, z - 1.6);
     }
+    {
+      const C = this.island('datacore'); this._cur = C;
+      // a server-rack aisle running athwartships, its end door on the concourse
+      this.kit('r_datacore', SW + SWALL + 4.21, 0, -4.5, -PI / 2, 0.0125, { parent: C, env: 0.5 });
+      for (const dx of [1.6, 4.4, 7.0]) this.L('datacore', 0x8fd0ff, 1.5, 5, SW + SWALL + dx, 2.3, -4.5);
+    }
+
+    // =========================================================== MAIN CONCOURSE: 75 m spine of the ship
+    const H = this.island('hall'); this._cur = H;
+    // model x runs aft along ship z; model z (-17.4 .. 0.2) runs across. Its floor lands at y≈0
+    const hall = this.kit('r_hall', 191.4, 0.014, 0, -PI / 2, 1, { parent: H, env: 0.4, onLoad: g => this._hallFloor(g) });
     for (let z = -20; z <= 46; z += 8) this.L('hall', 0xd8e6f2, 48, 26, HC, 4.6, z);
     { // the corridor model is open to the sky: a plated ceiling with cross-beams and light troughs closes it
       const CW = 26, CL = 77, cz = (FZ + AZ) / 2, CY = 5.92;
@@ -484,12 +487,138 @@ export class Ship {
     }
     for (let z = -16; z <= 46; z += 22) { this.L('hall', 0x6fd0ff, 4, 9, 193.8, 1.4, z); this.L('hall', 0xffb070, 3.5, 9, 207.4, 1.4, z + 11); }
     this.beacon(H, HC, 5.0, -10); this.beacon(H, HC, 5.0, 30);
-    this.shell('hall', HX - 11.5, HX + 12.5, -0.8, 6.8, -28.5, 52.5);
+    // the doors off the concourse. [key, zone, x, z on the wall's inner face, direction into the room, width, cut depth past the wall, sign]
+    const port = [-1, 0], star = [1, 0], aft = [0, 1];
+    const bridgeLock = () => this.power !== 'main' && 'BRIDGE · NO MAIN POWER';
+    this.doorway('bridge', 'bridge', PW, -14, port, { w: 1.4, deep: 0.5, sign: 'BRIDGE', lock: bridgeLock });
+    this.doorway('quarters', 'quarters', PW, 3, port, { w: 1.0, deep: 0.35, sign: "CAPTAIN'S QUARTERS" });
+    this.doorway('lounge', 'lounge', PW, 10.5, port, { w: 1.4, deep: 0.8, sign: 'OBSERVATION' });
+    this.doorway('eng', 'eng', HC, AZ, aft, { w: 1.0, deep: 0.8, sign: 'ENGINEERING' });
+    this.doorway('cabinA', 'cabinA', SW, -12.2, star, { w: 1.0, wall: SWALL, deep: 0.35, sign: 'CREW CABIN 1' });
+    this.doorway('datacore', 'datacore', SW, -4.5, star, { w: 1.1, wall: SWALL, deep: 0.9, sign: 'DATA CORE' });
+    this.doorway('cabinB', 'cabinB', SW, 6, star, { w: 1.0, wall: SWALL, deep: 0.35, sign: 'CREW CABIN 2' });
     this._cur = null;
-    A.hallEntry = new THREE.Vector3(HX + 0.6, 0, -22.0);
+    A.hallEntry = new THREE.Vector3(HC, 0, -22.0);
+    // dark hull structure around the whole interior: a seam in any model shows this, never space
+    {
+      const g = new THREE.BoxGeometry(56, 8.5, 128); g.translate(198, 3.25, 32);
+      const m = new THREE.Mesh(g, this.M.shell); m.renderOrder = 11; m.userData.noShadow = true; m.frustumCulled = false; this.interior.add(m); this.shellMesh = m;
+    }
+    this.navSeeds = {
+      hall: [[HC, 0], [HC, 40]], bridge: [[A.bridgeSpawn.x, A.bridgeSpawn.z]], quarters: [[A.wakeUp.x, A.wakeUp.z]],
+      lounge: [[A.loungeView.to.x, A.loungeView.to.z]], eng: [[A.engSpawn.x, A.engSpawn.z], [HC, AZ + 3]],
+      cabinA: [[SW + SWALL + 4.4, -9.9]], cabinB: [[SW + SWALL + 4.4, 8.3]], datacore: [[SW + SWALL + 3, -4.5]],
+    };
+    // once every model is in: close the concourse ends, then cut the doorways through everything around them
+    this.cutsReady = Promise.all(this.kits.map(k => k.ready)).then(() => { this._bulkheads(hall, PW, SW, FZ, AZ, WALL); this._cutDoorways(); });
   }
 
-  // ---------------------------------------------------------------- deck helpers
+  // the concourse floor came with one texture stretched over its whole length: re-tile it in metres
+  _hallFloor(g) {
+    g.updateMatrixWorld(true);
+    for (const m of g.children) {
+      if (!m.isMesh || !/hull18/i.test(m.material.name || '')) continue;
+      const src = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone();
+      const P = src.attributes.position, N = src.attributes.normal, uv = src.attributes.uv, v = new THREE.Vector3(), n = new THREE.Vector3();
+      const nm = new THREE.Matrix3().getNormalMatrix(m.matrixWorld);
+      let k = 0;
+      for (let t = 0; t < P.count; t += 3) {
+        let floor = true;
+        for (let j = 0; j < 3 && floor; j++) { v.fromBufferAttribute(P, t + j).applyMatrix4(m.matrixWorld); n.fromBufferAttribute(N, t + j).applyMatrix3(nm).normalize(); if (v.y > 0.12 || n.y < 0.9) floor = false; }
+        if (!floor) continue;
+        for (let j = 0; j < 3; j++) { v.fromBufferAttribute(P, t + j).applyMatrix4(m.matrixWorld); uv.setXY(t + j, v.x / 3.2, v.z / 3.2); }
+        k++;
+      }
+      if (!k) continue;
+      uv.needsUpdate = true; m.geometry = src;
+      for (const t of [m.material.map, m.material.normalMap, m.material.roughnessMap, m.material.metalnessMap, m.material.aoMap]) if (t) { t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 16; if (t.image) t.needsUpdate = true; }
+    }
+  }
+  // fore and aft bulkheads: a straight length of the concourse's own side wall, lifted out and turned across the ends
+  _bulkheads(hall, PW, SW, FZ, AZ, WALL) {
+    this.interior.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(this.interior.matrixWorld).invert();
+    const len = SW - PW, z0 = -4, zc = z0 + len / 2;
+    const cut = boxSpace(PW - WALL / 2 + 0.9, 3.55, zc), half = new THREE.Vector3(WALL / 2 + 0.95, 3.5, len / 2);
+    const frame = new THREE.Matrix4().makeTranslation(-PW, 0, -zc);
+    const ends = [
+      new THREE.Matrix4().makeTranslation((PW + SW) / 2, 0, AZ).multiply(new THREE.Matrix4().makeRotationY(Math.PI / 2)),
+      new THREE.Matrix4().makeTranslation((PW + SW) / 2, 0, FZ).multiply(new THREE.Matrix4().makeRotationY(-Math.PI / 2)),
+    ];
+    for (const m of [...hall.children]) {
+      if (!m.isMesh) continue;
+      const rel = new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld);
+      const g = clipGeo(m.geometry, cut.clone().multiply(rel), half, 'in');
+      if (!g || !g.attributes.position.count) continue;
+      for (const e of ends) {
+        const b = new THREE.Mesh(g, m.material); b.matrixAutoUpdate = false;
+        b.matrix.copy(e).multiply(frame).multiply(rel); b.castShadow = b.receiveShadow = true; b.userData.kit = 'r_hall';
+        this.decks.hall.group.add(b);
+      }
+    }
+    // a dark skirting where the lifted wall meets the floor
+    for (const z of [AZ + 0.05, FZ - 0.05]) this.box(len, 0.06, 0.12, (PW + SW) / 2, 0.03, z, this.M.liner, this.decks.hall.group, { uv: false });
+  }
+  doorway(key, zone, x, z, n, o = {}) {
+    const w = o.w ?? 1.5, wall = o.wall ?? 1.67, deep = o.deep ?? 0.5, H = this.decks.hall.group, PI = Math.PI;
+    const ax = n[0] !== 0;   // the passage runs along x
+    const yaw = ax ? (n[0] < 0 ? PI / 2 : -PI / 2) : 0;
+    // frame and sliding door, flush with the concourse wall (model: wall x -2.4..1.3, door x -0.6..0.9, 0.48 deep)
+    const fx = x - n[0] * 0.24, fz = z - n[1] * 0.24;
+    const off = ax ? [0, n[0] < 0 ? 0.15 : -0.15] : [-0.15, 0];
+    const frame = this.kit('r_doorwall', fx + off[0], 0, fz + off[1], yaw, 1, { parent: H, env: 0.5 });
+    frame.userData.nocut = true;
+    const panel = new THREE.Group(); panel.userData.nonav = true; frame.add(panel);
+    frame.ready.then(() => { for (const m of [...frame.children]) X });
+    const d = { obj: panel, x, z, n, w, wall, travel: -1.5, x0: 0, open: 0, zone, key, lock: o.lock, locked: false };
+    this.doors.push(d);
+    // the opening, cut through both walls once the models are in
+    const along = [-0.5, wall + deep], across = w / 2;
+    const c = ax
+      ? { x: x + n[0] * (along[0] + along[1]) / 2, z, hx: (along[1] - along[0]) / 2, hz: across }
+      : { x, z: z + n[1] * (along[0] + along[1]) / 2, hx: across, hz: (along[1] - along[0]) / 2 };
+    c.y = 1.115; c.hy = 1.085;
+    this.doorways.push(c);
+    // a lined passage through the wall's thickness
+    const mid = [x + n[0] * wall / 2, z + n[1] * wall / 2], L = wall + 0.02;
+    const bx = (a, b, cx, cy, cz) => { const m = this.box(ax ? a : b, cy[1] - cy[0], ax ? b : a, cx[0], (cy[0] + cy[1]) / 2, cx[1], this.M.liner, H, { tile: 1 }); m.receiveShadow = true; return m; };
+    bx(L, w, mid, [-0.04, 0.004], 0);
+    for (const s of [-1, 1]) bx(L, 0.08, ax ? [mid[0], mid[1] + s * (w / 2 + 0.04)] : [mid[0] + s * (w / 2 + 0.04), mid[1]], [0, 2.24], 0);
+    bx(L, w + 0.16, mid, [2.2, 2.3], 0);
+    // where the frame's 1.5 m opening is wider than the passage, close the gap at the wall face
+    if (w < 1.45) for (const s of [-1, 1]) { const a = (1.5 - w) / 2 + 0.02, cc = w / 2 + a / 2 - 0.01; bx(0.06, a, ax ? [x + n[0] * 0.03, z + s * cc] : [x + s * cc, z + n[1] * 0.03], [0, 2.24], 0); }
+    if (o.sign) this.sign(H, o.sign, x - n[0] * 0.5, 2.62, z - n[1] * 0.5, ax ? (n[0] < 0 ? PI / 2 : -PI / 2) : PI, Math.max(1.6, o.sign.length * 0.13));
+    if (o.lock) this.interact('door:' + key, x - n[0] * 0.7, 1.2, z - n[1] * 0.7, ax ? 0.4 : w, 2.0, ax ? w : 0.4, { label: o.sign });
+  }
+  doorLocked(key) { const d = this.doors.find(d => d.key === key); return !!(d && d.lock && d.lock()); }
+  _cutDoorways() {
+    this.interior.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(this.interior.matrixWorld).invert();
+    const meshes = [];
+    this.interior.traverse(o => {
+      if (!o.isMesh || !o.userData.kit || o.renderOrder >= 9) return;
+      for (let a = o; a; a = a.parent) if (a.userData.nocut) return;
+      meshes.push(o);
+    });
+    const rel = new THREE.Matrix4(), bb = new THREE.Box3(), cb = new THREE.Box3();
+    let n = 0;
+    for (const c of this.doorways) {
+      cb.min.set(c.x - c.hx, c.y - c.hy, c.z - c.hz); cb.max.set(c.x + c.hx, c.y + c.hy, c.z + c.hz);
+      const toBox = new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z), half = new THREE.Vector3(c.hx, c.hy, c.hz);
+      for (const m of meshes) {
+        if (!m.geometry.boundingBox) m.geometry.computeBoundingBox();
+        rel.multiplyMatrices(inv, m.matrixWorld);
+        bb.copy(m.geometry.boundingBox).applyMatrix4(rel);
+        if (!bb.intersectsBox(cb)) continue;
+        const g = clipGeo(m.geometry, toBox.clone().multiply(rel), half, 'out');
+        if (g) { m.geometry = g; n++; }
+      }
+    }
+    this.visChanged = true;
+    return n;
+  }
+
+  // ---------------------------------------------------------------- zone helpers
   beacon(parent, x, y, z) {
     const b = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.12, 12), this.M.stripRed); b.position.set(x, y, z); b.userData.noShadow = true; parent.add(b);
     this.beacons.push({ b, target: new THREE.Vector3(x + 1, y - 0.5, z), intensity: 0, deck: parent.name.slice(5) });
@@ -500,38 +629,20 @@ export class Ship {
     m.material.color.setScalar(1.6); this.signs = this.signs || []; this.signs.push(m);
     return m;
   }
-  // a lift / door that moves you to another deck
-  lift(key, stand, yaw, at, w, label) {
-    const it = this.interact('lift:' + key, at.x, at.y, at.z, w, 2.2, w, { label });
-    this.lifts.push({ key, deck: this.deckAt(stand.x), stand, yaw, it });
-  }
-  // dark hull box around a deck, drawn wherever no window lets the view out
-  shell(deck, x0, x1, y0, y1, z0, z1) {
-    const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0); g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-    const m = new THREE.Mesh(g, this.M.shell); m.renderOrder = 11; m.userData.noShadow = true; m.frustumCulled = false;
-    this.decks[deck].group.add(m); this.decks[deck].shell = m;
-    this.decks[deck].bounds = new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1));
-  }
   // a window: geometry in ship space, outward normal. Glass + stencil (lets the view out through the shell) + shutter
   addWindow(deck, geo, out, opts = {}) {
     const D = this.decks[deck];
     geo.computeBoundingBox();
     const glass = new THREE.Mesh(geo, this.M.glass); glass.renderOrder = 12; glass.userData.noShadow = true;
     const sten = new THREE.Mesh(geo, this.M.stencil); sten.renderOrder = 10; sten.userData.noShadow = true;
-    // the shutter sits just outside the glass and overlaps the frame a little, so no sliver of sky shows at an angle
-    // flat panes get one solid plate a little larger than the opening (a clone of the glass would carry its triangle seams);
-    // the frame hides the overlap from inside
-    const bb = geo.boundingBox, c0 = bb.getCenter(new THREE.Vector3()), sz = bb.getSize(new THREE.Vector3()), mg = opts.margin ?? 0.25;
-    let sg;
-    const thin = sz.x < sz.y && sz.x < sz.z ? 'x' : sz.y < sz.z ? 'y' : 'z';   // the pane's own plane, whichever way it faces out
-    if (thin === 'z') sg = new THREE.PlaneGeometry(sz.x + mg * 2, sz.y + mg * 2);
-    else if (thin === 'x') { sg = new THREE.PlaneGeometry(sz.z + mg * 2, sz.y + mg * 2); sg.rotateY(Math.PI / 2); }
-    else { sg = new THREE.PlaneGeometry(sz.x + mg * 2, sz.z + mg * 2); sg.rotateX(-Math.PI / 2); }
-    sg.translate(c0.x + out.x * 0.08, c0.y + out.y * 0.08, c0.z + out.z * 0.08);
+    // the shutter is the window's own shape, a hand's width outside the glass: it fills the frame and nothing more.
+    // While it is shut the stencil is off, so a seam between its triangles shows the dark hull, never sky
+    const sg = geo.clone(); sg.translate(out.x * 0.05, out.y * 0.05, out.z * 0.05); sg.computeBoundingBox();
     { // plates are laid out in metres across the window, whatever the source UVs were
+      const sz = sg.boundingBox.getSize(new THREE.Vector3()), thin = sz.x < sz.y && sz.x < sz.z ? 'x' : sz.y < sz.z ? 'y' : 'z';
       const P = sg.attributes.position, uv = new Float32Array(P.count * 2), ax = thin === 'x', ay = thin === 'y';
       for (let i = 0; i < P.count; i++) { uv[i * 2] = ax ? P.getZ(i) : P.getX(i); uv[i * 2 + 1] = ay ? P.getZ(i) : P.getY(i); }
-      sg.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); sg.computeBoundingBox();
+      sg.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     }
     const shutter = new THREE.Mesh(sg, this.shutterMat(sg)); shutter.renderOrder = 9; shutter.castShadow = true; shutter.receiveShadow = false; shutter.userData.noShadow = true;
     D.group.add(glass, sten, shutter);
@@ -554,7 +665,7 @@ export class Ship {
   shutterMat(geo) {
     const bb = geo.boundingBox || (geo.computeBoundingBox(), geo.boundingBox);
     const vertical = (bb.max.y - bb.min.y) > 0.3;
-    const mat = pbr('MetalPlates004', { color: 0x6d7378, repeat: 0.55, roughness: 0.7, metalness: 0.75, envMap: this.envMap, envMapIntensity: 0.5 });
+    const mat = pbr('MetalPlates004', { color: 0xa9b0b6, repeat: 0.55, roughness: 0.55, metalness: 0.35, envMap: this.envMap, envMapIntensity: 0.7 });
     mat.side = THREE.DoubleSide;
     const u = { uOpen: { value: 0 }, uY0: { value: vertical ? bb.min.y : bb.min.x }, uY1: { value: vertical ? bb.max.y : bb.max.x }, uAxis: { value: vertical ? 1 : 0 } };
     mat.userData.u = u;
@@ -578,22 +689,44 @@ export class Ship {
   setShutters(deckOrAll, open, instant = false) {
     for (const w of this.windows) if (deckOrAll === 'all' || w.deck === deckOrAll) { w.target = open ? 1 : 0; if (instant) w.open = w.target; }
   }
-  // which deck a ship-space x belongs to
-  deckAt(x) { let best = 'eng', bd = 1e9; for (const id in ISL) { const d = Math.abs(x - ISL[id].x); if (d < bd) { bd = d; best = id; } } return best; }
+  // which zone a ship-space point is in (the nearest one if it is in none)
+  deckAt(x, z) {
+    let best = 'hall', bd = 1e9;
+    for (const id in ISL) {
+      const [x0, x1, z0, z1] = ISL[id].box;
+      const d = Math.max(x0 - x, 0, x - x1) + Math.max(z0 - z, 0, z - z1);
+      if (d < bd) { bd = d; best = id; if (d === 0) break; }
+    }
+    return best;
+  }
   setDeck(id) {
-    this.active = id;
-    for (const k in this.decks) this.decks[k].group.visible = k === id;
-    this.visChanged = true;
+    if (id !== this.active) { this.active = id; this.onZone && this.onZone(id); }
+    this._vis();
+  }
+  // the zone you are in, the concourse if your door to it is open, and any room whose door onto it is open
+  _vis() {
+    const open = {};
+    for (const d of this.doors) if (d.zone) open[d.zone] = Math.max(open[d.zone] || 0, d.open);
+    const a = this.active, hallVis = a === 'hall' || (open[a] || 0) > 0.01;
+    for (const k in this.decks) {
+      const v = k === a || (hallVis && (k === 'hall' || (open[k] || 0) > 0.01));
+      if (this.decks[k].group.visible !== v) { this.decks[k].group.visible = v; this.visChanged = true; }
+    }
   }
   // nav grid: baked floor heights (see tools); null = cannot stand
   floorAt(x, z) {
-    const n = this.nav && this.nav[this.deckAt(x)]; if (!n) return 0;
+    const n = this.nav && this.nav[this.deckAt(x, z)]; if (!n) return 0;
     const i = Math.floor((x - n.x0) / n.res), j = Math.floor((z - n.z0) / n.res);
     if (i < 0 || j < 0 || i >= n.nx || j >= n.nz) return null;
     const h = n.h[j * n.nx + i]; return h === -32768 ? null : h / 1000;
   }
   canStand(x, z, y) {
     if (!this.nav) return true;
+    // a door that is shut (or locked) is solid
+    for (const d of this.doors) if (d.n && d.open < 0.8) {
+      const a = (x - d.x) * d.n[0] + (z - d.z) * d.n[1], c = Math.abs((x - d.x) * d.n[1] - (z - d.z) * d.n[0]);
+      if (c < d.w / 2 + 0.3 && a > -0.62 && a < 0.12) return false;
+    }
     const h = this.floorAt(x, z); if (h === null) return false;
     return y == null || Math.abs(h - y) < 0.36;
   }
@@ -681,10 +814,16 @@ export class Ship {
     const t = this.time;
     // doors slide when player near
     for (const d of this.doors) {
-      const near = player && Math.abs(player.pos.z - d.z) < 2.4 && Math.abs(player.pos.x - d.x) < 1.8;
+      let near;
+      if (d.n) {   // a concourse door: opens as you come up to it from either side, unless it is locked
+        d.locked = !!(d.lock && d.lock());
+        const a = player ? (player.pos.x - d.x) * d.n[0] + (player.pos.z - d.z) * d.n[1] : 99, c = player ? Math.abs((player.pos.x - d.x) * d.n[1] - (player.pos.z - d.z) * d.n[0]) : 99;
+        near = !d.locked && c < 1.5 && a > -2.6 && a < d.wall + 2.2;
+      } else near = player && Math.abs(player.pos.z - d.z) < 2.4 && Math.abs(player.pos.x - d.x) < 1.8;
       const prev = d.open;
       d.open += ((near ? 1 : 0) - d.open) * Math.min(1, dt * 5);
       d.obj.position.x = d.x0 + d.open * d.travel;
+      if (d.zone && (prev < 0.01) !== (d.open < 0.01)) this._vis();
       if (this.onDoor && !this._doorHush && ((prev < 0.05 && d.open >= 0.05) || (prev > 0.95 && d.open <= 0.95))) { this.onDoor(d); this._doorHush = true; setTimeout(() => this._doorHush = false, 300); }
     }
     // window shutters

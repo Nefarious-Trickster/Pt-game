@@ -7,7 +7,7 @@ import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { AudioEngine } from './audio.js';
 import { ShipSystems } from './systems.js';
 import { World, POS, SUN_DIR } from './world.js';
-import { Ship, ISL, SEALED } from './ship.js';
+import { Ship } from './ship.js';
 import { Player, EYE } from './player.js';
 import { Flight } from './flight.js';
 import { UI, Screens } from './ui.js';
@@ -102,7 +102,6 @@ class Game {
     this.ship = new Ship(this.scene, renderer);
     this.player = new Player(this.camera, renderer.domElement, this.audio);
     this.player.ship = this.ship;
-    this.liftPolicy = () => true;
     this.flight = new Flight();
     this.ui = new UI(this.sys, this.audio);
     this.screens = new Screens(this.ship);
@@ -112,6 +111,7 @@ class Game {
     this._input();
     this._sysEvents();
     this.ship.onDoor = d => this.audio.hiss(new THREE.Vector3(d.x, 1.5, d.z), 0.5, 0.12);
+    this.ship.onZone = id => this.story && this.story.event('deck', id);
     this.raycaster = new THREE.Raycaster();
     this.interactMeshes = this.ship.interactables.map(i => i.mesh);
     // place ship at the dock
@@ -239,17 +239,16 @@ class Game {
     const dom = this.renderer.domElement;
     dom.addEventListener('click', () => {
       if (!this.started || this.paused) return;
-      if (this.ui.engOpen || this.ui.readerOpen || this.liftOpen) return;
+      if (this.ui.engOpen || this.ui.readerOpen ) return;
       if (this.player.mode === 'walk' || this.player.mode === 'seat') this.player.lock();
     });
     document.addEventListener('pointerlockchange', () => {
       const locked = document.pointerLockElement === dom;
-      if (!locked && this.started && !this.ui.engOpen && !this.ui.readerOpen && !this.liftOpen && (this.player.mode === 'walk' || this.player.mode === 'seat') && !this._suppressPause) this.pause(true);
+      if (!locked && this.started && !this.ui.engOpen && !this.ui.readerOpen && (this.player.mode === 'walk' || this.player.mode === 'seat') && !this._suppressPause) this.pause(true);
       this._suppressPause = false;
     });
     addEventListener('keydown', e => {
       if (!this.started) return;
-      if (this.liftOpen && (e.code === 'Escape' || e.code === 'KeyE')) { this.closeLift(); return; }
       if (e.code === 'Escape' && (this.ui.engOpen || this.ui.readerOpen)) { this.leaveConsole(); return; }
       if (e.code === 'KeyP') { this.pause(!this.paused); return; }
       if (this.paused) return;
@@ -265,7 +264,6 @@ class Game {
     $('#v-sfx').addEventListener('input', e => this.audio.setSfxVolume(+e.target.value));
     $('#v-q').addEventListener('change', e => this.setQuality(e.target.value));
     $('#go-retry').addEventListener('click', () => this.retry());
-    $('#l-close').addEventListener('click', () => this.closeLift());
   }
   pause(on) {
     if (on === this.paused) return;
@@ -285,8 +283,7 @@ class Game {
     this.useInteract(it.id);
   }
   useInteract(id) {
-    if (id.startsWith('lift:')) { this.openLift(id.slice(5)); return; }
-    if (id.startsWith('sealed:')) { this.audio.deny(); this.story && this.story.event('use', id); return; }
+    if (id.startsWith('door:')) { this.audio.deny(); this.story && this.story.event('use', id); return; }
     const h = this.handlers[id] || this.defaultHandlers[id];
     if (h) h();
     this.story && this.story.event('use', id);
@@ -356,56 +353,6 @@ class Game {
     await this.player.moveTo(new THREE.Vector3(p.x, p.y + EYE, p.z), this.player.yaw, 0, 0.5);
     this.player.pos.copy(p); this.player.mode = 'walk'; this.player.lock();
   }
-  // ---------------------------------------------------------------- lifts between decks
-  openLift(from) {
-    const here = this.ship.lifts.find(l => l.key === from)?.deck || this.ship.active;
-    this._suppressPause = true; this.player.unlock(); this.player.mode = 'locked'; this.liftOpen = true;
-    this.ui.setPrompt(null);
-    const rows = [];
-    const order = ['bridge', 'quarters', 'lounge', 'hall', 'eng'];
-    for (const id of order) {
-      const d = ISL[id];
-      const ok = id === here ? 'here' : this.liftPolicy(id, from);
-      rows.push({ id, code: d.code, name: d.name, state: ok === 'here' ? 'YOU ARE HERE' : ok === true ? '' : ok, go: ok === true });
-      for (const s of SEALED) if (s.after === id) rows.push({ code: s.code, name: s.name, state: 'SEALED', go: false });
-    }
-    $('#l-here').textContent = `${ISL[here].code} · ${ISL[here].name}`.toUpperCase();
-    const list = $('#l-list'); list.innerHTML = '';
-    for (const r of rows) {
-      const b = document.createElement('button');
-      b.className = 'l-row' + (r.go ? '' : ' off') + (r.state === 'YOU ARE HERE' ? ' here' : '');
-      b.innerHTML = `<span class="l-code">${r.code}</span><span class="l-name">${r.name}</span><span class="l-state">${r.state}</span>`;
-      if (r.go) b.addEventListener('click', () => this.rideLift(r.id, from));
-      list.appendChild(b);
-    }
-    $('#lift').classList.add('on');
-    this.audio.blip(1200, 0.04);
-  }
-  closeLift() {
-    if (!this.liftOpen) return;
-    this.liftOpen = false; $('#lift').classList.remove('on');
-    this.player.mode = 'walk'; this.player.lock();
-  }
-  async rideLift(dest, from) {
-    this.liftOpen = false; $('#lift').classList.remove('on');
-    this.player.mode = 'locked';
-    this.audio.blip(900, 0.06);
-    this.audio.hiss(this.camera.position, 0.8, 0.12);
-    await this.cinema.fade(1, 0.6);
-    const fromDeck = this.ship.lifts.find(l => l.key === from)?.deck;
-    const lifts = this.ship.lifts.filter(l => l.deck === dest);
-    const L = (dest === 'hall' && fromDeck === 'eng' ? lifts.find(l => l.key === 'hallAft') : null) || lifts[0];
-    this.ship.setDeck(dest);
-    this.player.place(L.stand, L.yaw);
-    this.audio.lift && this.audio.lift(1.6);
-    await wait(1400);
-    this.audio.clunk(null, 0.7);
-    this.cinema.fade(0, 0.9);
-    this.cinema.caption(ISL[dest].name, 'Deck ' + ISL[dest].code.slice(1), 2.5);
-    this.player.mode = 'walk'; this.player.lock();
-    this.story && this.story.event('deck', dest);
-  }
-
   openComms() {
     this._suppressPause = true; this.player.unlock(); this.player.mode = 'locked';
     const html = this.commsLog.length ? this.commsLog.slice(-30).map(c => `<div class="msg"><div class="from">${c.who.toUpperCase()}</div>${c.text}</div>`).join('') : '<div class="msg">No traffic logged.</div>';
@@ -582,12 +529,13 @@ class Game {
     this.raycaster.far = 2.4;
     const hits = this.raycaster.intersectObjects(this.interactMeshes, false);
     let it = null;
-    for (const h of hits) { const cand = this.ship.interactables.find(i => i.mesh === h.object); if (cand && (this.enabledInteract.has(cand.id) || cand.id.startsWith('lift:') || cand.id.startsWith('sealed:'))) { it = cand; break; } }
+    for (const h of hits) { const cand = this.ship.interactables.find(i => i.mesh === h.object); if (cand && (this.enabledInteract.has(cand.id) || (cand.id.startsWith('door:') && this.ship.doorLocked(cand.id.slice(5))))) { it = cand; break; } }
     this.focus = it;
     if (!it) { this.ui.setPrompt(null); this.hold.id = null; return; }
     let label = (this.labels && this.labels[it.id]) || it.label;
     if (typeof label === 'function') label = label();
-    if (it.id === 'fire' && !this.hasExtinguisher) label = 'You need the extinguisher (crew quarters)';
+    if (it.id === 'fire' && !this.hasExtinguisher) label = 'You need the extinguisher (crew module, by the Engineering door)';
+    if (it.id.startsWith('door:')) { const d = this.ship.doors.find(d => d.key === it.id.slice(5)); label = (d.lock && d.lock()) || label; }
     if (it.id.startsWith('breaker')) { const bus = this.sys.buses[it.id.slice(-1)]; label = bus.tripped ? `Reset Bus ${it.id.slice(-1)} breaker` : bus.closed ? `Open Bus ${it.id.slice(-1)}` : `Close Bus ${it.id.slice(-1)}`; }
     if (this.hold.id === it.id) {
       if (!p.keys.KeyE) { this.hold.id = null; this.ui.setPrompt(label); return; }
