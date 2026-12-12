@@ -277,8 +277,8 @@ class Game {
   get defaultHandlers() {
     return {
       helm: () => this.sitHelm(),
-      engBridge: () => this.openConsole(new THREE.Vector3(2.55, EYE, -8.5), -Math.PI / 2),
-      engLocal: () => this.openConsole(new THREE.Vector3(-4.05, EYE, 14.3), Math.PI / 2),
+      engBridge: () => this.openConsole(this.ship.anchors.engBridgeEye, this.ship.anchors.engBridgeYaw),
+      engLocal: () => this.openConsole(this.ship.anchors.engLocalEye, this.ship.anchors.engLocalYaw),
       comms: () => this.openComms(),
       terminal: () => this.openTerminal(),
       breakerA: () => this.breaker('A'),
@@ -310,7 +310,7 @@ class Game {
   async sitHelm() {
     this.seatId = 'helm';
     this.ui.setPrompt(null);
-    await this.player.sit({ eye: new THREE.Vector3(0, 1.28, -11.5), yaw: 0, pitch: -0.04, yawLim: 1.3, pitchLim: 0.75 });
+    await this.player.sit({ eye: this.ship.anchors.helmEye, yaw: 0, pitch: -0.04, yawLim: 1.3, pitchLim: 0.75 });
     this.ui.setHelm(true);
     this.story && this.story.event('seated', 'helm');
   }
@@ -318,7 +318,7 @@ class Game {
     this.ui.setHelm(false);
     this.flight.input.set(0, 0, 0);
     this.seatId = null;
-    await this.player.stand(new THREE.Vector3(0, 0, -10.6), 0);
+    await this.player.stand(this.ship.anchors.helmStand, 0);
     this.story && this.story.event('stood', 'helm');
   }
   async openConsole(eye, yaw) {
@@ -353,7 +353,7 @@ class Game {
   _sysEvents() {
     this.sys.on((type, d) => {
       if (type === 'trip') { const pos = this.ship.breakers[d.b].handle.position; this.sparks(pos.clone(), 30); this.audio.clunk(pos, 1.5); this.audio.powerDown(); this.ship.flicker = 1.2; }
-      if (type === 'scram' || type === 'autoscram') { this.audio.powerDown(); this.audio.clunk(new THREE.Vector3(0, 2, 13), 1.6); }
+      if (type === 'scram' || type === 'autoscram') { this.audio.powerDown(); this.audio.clunk(this.ship.anchors.reactor, 1.6); }
       if (type === 'meltdown') this.gameOver('CORE BREACH', 'The core went past its limits. Watch the trend lines and keep both pumps and radiators working.');
       if (type === 'brownout') this.ship.flicker = 0.6;
       if (this.story) this.story.event('sys', type, d);
@@ -506,14 +506,14 @@ class Game {
     if (!it) { this.ui.setPrompt(null); this.hold.id = null; return; }
     let label = (this.labels && this.labels[it.id]) || it.label;
     if (typeof label === 'function') label = label();
-    if (it.id === 'fire' && !this.hasExtinguisher) label = 'You need the extinguisher (commons)';
+    if (it.id === 'fire' && !this.hasExtinguisher) label = 'You need the extinguisher (crew quarters)';
     if (it.id.startsWith('breaker')) { const bus = this.sys.buses[it.id.slice(-1)]; label = bus.tripped ? `Reset Bus ${it.id.slice(-1)} breaker` : bus.closed ? `Open Bus ${it.id.slice(-1)}` : `Close Bus ${it.id.slice(-1)}`; }
     if (this.hold.id === it.id) {
       if (!p.keys.KeyE) { this.hold.id = null; this.ui.setPrompt(label); return; }
       if (it.id === 'fire' && !this.hasExtinguisher) { this.hold.id = null; return; }
       this.hold.t += dt;
-      if (it.id === 'valveA') this.ship.valveWheel.rotation.x += dt * 3;
-      if (it.id === 'crank') this.ship.crank.rotation.z -= dt * 4;
+      if (it.id === 'valveA') this.ship.valveWheel.rotation.y += dt * 3;
+      if (it.id === 'crank') this.ship.crank.rotation.y -= dt * 4;
       if (it.id === 'fire' && Math.random() < 0.6) { this.audio.hiss(this.ship.firePos, 0.2, 0.15); for (let i = 0; i < 2; i++) this.spawn(1, this.camera.position.clone().add(new THREE.Vector3(0.2, -0.4, 0).applyQuaternion(this.camera.quaternion)), this.ship.firePos.clone().sub(this.camera.position).normalize().multiplyScalar(3).add(new THREE.Vector3((Math.random() - .5), Math.random() * 0.4, (Math.random() - .5))), 1, 1.2); }
       if (it.id === 'crank' && Math.random() < dt * 3) this.audio.creak();
       const f = Math.min(1, this.hold.t / it.hold);
