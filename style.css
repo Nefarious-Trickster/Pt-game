@@ -130,6 +130,22 @@ body.cine #objective,body.cine #mission{opacity:0!important}
 #r-body .msg{border-bottom:1px solid rgba(255,255,255,.06);padding:12px 0}
 #r-body .from{color:var(--dim);font-size:11px;letter-spacing:.1em}
 
+/* ---------- lift ---------- */
+#lift{position:fixed;inset:0;z-index:30;display:none;align-items:center;justify-content:center;background:rgba(0,0,0,.45)}
+#lift.on{display:flex}
+.l-frame{width:min(460px,92vw);background:rgba(8,12,14,.94);border:1px solid var(--line);font-family:var(--mono)}
+.l-head{display:flex;justify-content:space-between;align-items:center;padding:12px 18px;border-bottom:1px solid var(--line);font-size:11px;letter-spacing:.2em;color:var(--teal)}
+.l-head b{color:var(--ink);font-weight:500}
+.l-head button{background:none;border:1px solid var(--line);color:var(--ink);padding:6px 12px;font-size:11px}
+#l-list{padding:8px 0}
+.l-row{display:flex;width:100%;align-items:center;gap:16px;background:none;border:0;border-left:2px solid transparent;color:var(--ink);padding:11px 20px;font-size:13px;letter-spacing:.08em;text-align:left;transition:background .15s}
+.l-row:hover{background:rgba(127,227,216,.08);border-left-color:var(--teal)}
+.l-row.off{color:#56656a;cursor:default}.l-row.off:hover{background:none;border-left-color:transparent}
+.l-row.here{color:var(--teal)}
+.l-code{width:28px;color:var(--dim)}.l-name{flex:1}.l-state{font-size:10px;letter-spacing:.2em;color:var(--amber)}
+.l-row.here .l-state{color:var(--teal)}
+.l-foot{padding:10px 20px 14px;font-size:10px;letter-spacing:.2em;color:var(--dim);border-top:1px solid rgba(255,255,255,.05)}
+
 /* ---------- start / pause / gameover ---------- */
 #start{position:fixed;inset:0;z-index:60;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at 50% 60%,rgba(20,26,30,.0),rgba(0,0,0,.6) 70%);transition:opacity 2.5s}
 #start.out{opacity:0;pointer-events:none}#start.out *{pointer-events:none!important}

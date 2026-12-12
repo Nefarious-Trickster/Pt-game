@@ -56,6 +56,7 @@ export class Story {
       sys: g.sys.snapshot(), flight: g.flight.snapshot(), locked: g.flight.locked, target: g.flight.target,
       ppos: g.player.pos.clone(), yaw: g.player.yaw, ext: g.hasExtinguisher, debris: g.world.debrisVisible,
       struct: g.world.structure.visible, maxT: g.maxThrottle, mood: g.audio.mood,
+      power: g.ship.power, shut: g.ship.windows.map(w => w.target), deck: g.ship.active,
     };
   }
   restore(s) {
@@ -67,9 +68,12 @@ export class Story {
     g.cinema.end(); g.cinema.letterbox(false);
     g.ui.closeEng(); g.ui.closeReader(); g.ui.setHelm(false); g.seatId = null;
     g.player.tween = null; g.player.seat = null;
-    const p = s.ppos.clone(); if (!g.player.canStand(p.x, p.z)) p.copy(g.ship.anchors.bridgeSpawn);
-    g.player.setPose(p, s.yaw, 0); g.player.mode = 'walk';
-    g.camera.position.set(p.x, EYE, p.z);
+    g.ship.setPower(s.power || 'main'); g.ship.powerT = 99;
+    if (s.shut) g.ship.windows.forEach((w, i) => { w.target = w.open = s.shut[i] ?? w.target; });
+    g.ship.windows.forEach(w => { w.shutter.material.userData.u.uOpen.value = w.open; w.shutter.visible = w.open < 0.999; });
+    g.liftPolicy = this.liftPolicy;
+    const p = s.ppos.clone(); g.ship.setDeck(g.ship.deckAt(p.x)); if (!g.player.canStand(p.x, p.z)) p.copy(g.ship.anchors.bridgeSpawn);
+    g.player.place(p, s.yaw, 0); g.player.mode = 'walk';
     g.ui.setHud(true);
     g.audio.setMood(s.mood || 'calm', 3);
     g.audio.setStatic(0);
@@ -99,11 +103,30 @@ export class Story {
   // ---------------------------------------------------------------- title screen (before Begin)
   titleScreen() {
     const g = this.g;
-    g.ship.setInteriorVisible(false); g.ship.setExteriorVisible(true);
+    // the menu sits inside the dark ship: emergency light only, every shutter down
+    this.darkShip();
     g.player.mode = 'cinema';
-    g.cinema.shot({ space: 'world', from: V(21000, 8200, 31000), to: V(19000, 7400, 28500), look: V(-1500, 2600, 0), fov: 38, dur: 240, ease: EASE.linear, exterior: true, interior: false });
-    setTimeout(() => g.cinema.fade(0, 4), 300);
+    const H = g.ship.anchors.hallEntry;
+    g.cinema.shot({ space: 'ship', from: V(H.x + 1.6, 2.4, 44), to: V(H.x + 0.6, 2.0, 22), look: V(H.x - 0.4, 2.2, -24), fov: 46, dur: 240, ease: EASE.linear, interior: true, exterior: false });
+    setTimeout(() => g.cinema.fade(0, 5), 300);
   }
+
+  // the Wren before power is restored
+  darkShip() {
+    const g = this.g;
+    g.ship.setPower('emergency');
+    g.ship.setShutters('all', false, true);
+    g.ship.windows.forEach(w => { w.shutter.material.userData.u.uOpen.value = 0; w.shutter.visible = true; });
+    g.liftPolicy = this.liftPolicy;
+  }
+  // on reserve power the lifts only run down to the concourse, and the service lift on to Engineering
+  liftPolicy = (dest, from) => {
+    const g = this.g;
+    if (g.ship.power === 'main') return true;
+    if (dest === 'hall') return true;
+    if (dest === 'eng' && from === 'hallAft') return true;
+    return from === 'hall' && dest === 'eng' ? 'NO POWER · USE SERVICE LIFT' : 'NO POWER';
+  };
 
   begin(skip) {
     const g = this.g;
@@ -121,11 +144,13 @@ export class Story {
     g.cinema.cut(); g.cinema.end(); $('#fade').style.opacity = 0;
     g.ui.setHud(true);
     if (after('reactor')) {
+      g.ship.setPower('main'); g.ship.powerT = 99;
       s.closeBus('A'); s.closeBus('B');
       for (const l of ['life', 'helm', 'sensors', 'comms', 'drive', 'pumps', 'radiators', 'hab']) s.loads[l].on = true;
       s.pumpA.on = s.pumpB.on = true; s.radiators.cmd = true; s.radiators.deploy = 1;
       s.rodCmd = s.rodAct = 48; s.reactorMW = 50; s.coreK = 930; s.loopK = 590; s.genMW = 22; s.shore = false;
     }
+    if (after('dawn')) { g.ship.setShutters('all', true, true); g.ship.windows.forEach(w => { w.shutter.material.userData.u.uOpen.value = 1; w.shutter.visible = false; }); }
     if (after('undock')) {
       g.flight.locked = false;
       const p = POS.station.clone().add(V(-600, -200, -500));
@@ -136,7 +161,7 @@ export class Story {
     if (after('awe')) { const d = POS.ys.clone().sub(POS.seamBelow); g.flight.pos.copy(POS.seamBelow.clone().addScaledVector(d, 0.82)); g.flight.quat.copy(quatLooking(g.flight.pos, POS.buoy)); g.hasExtinguisher = true; }
     if (after('cruise')) { g.flight.pos.copy(POS.buoy.clone().add(V(500, 200, -600))); g.flight.quat.copy(quatLooking(g.flight.pos, POS.buoy)); }
     if (after('buoy')) { g.flight.pos.copy(POS.ysFar.clone().add(V(500, 100, -1200))); g.flight.quat.copy(quatLooking(g.flight.pos, POS.ys)); g.world.structure.visible = true; }
-    { const b = g.ship.anchors.bridgeSpawn; g.player.setPose(b.clone(), 0); g.player.mode = 'walk'; g.camera.position.set(b.x, EYE, b.z); }
+    { const b = after('reactor') ? g.ship.anchors.bridgeSpawn : g.ship.anchors.engSpawn; g.ship.setDeck(g.ship.deckAt(b.x)); g.player.place(b, after('reactor') ? 0 : Math.PI); g.player.mode = 'walk'; }
     g.audio.setMood('calm', 2);
   }
 
@@ -158,33 +183,26 @@ export class Story {
 
     // ------------------------------------------------------------- opening cinematic
     step('opening', async () => {
-      const c = g.cinema;
+      const c = g.cinema, A = g.ship.anchors;
       g.sys.reset(); g.dockShip();
+      this.darkShip();
       g.ui.setHud(false);
       c.letterbox(true);
       await c.fade(1, 1.5);
       c.cut();
-      g.audio.setMood('title', 3);
-      // 1. Calder, wide
-      const s1 = this.shot({ space: 'world', from: V(19500, 7800, 29000), to: V(17500, 7000, 26500), look: V(0, -500, 0), lookTo: V(-400, -300, 0), fov: 36, dur: 16, ease: EASE.linear, interior: false, exterior: true });
+      g.audio.setMood('quiet', 4);
+      const H = A.hallEntry.x, B = A.helmEye.x, L = A.loungeView, Q = A.wakeCam;
+      // 1. the concourse, dark, emergency light only
+      const s1 = this.shot({ space: 'ship', from: V(H - 5.5, 1.3, 30), to: V(H - 3.5, 1.5, 18), look: V(H + 1, 2.4, -20), fov: 52, dur: 15, ease: EASE.linear });
       c.fade(0, 4);
-      await this.wait(4);
-      c.caption('Calder', 'outer survey route', 6);
-      await s1;
-      // 2. Halvard station
-      const s2 = this.shot({ space: 'station', from: V(-300, 90, -560), to: V(-230, 50, -470), look: V(10, -10, -120), lookTo: V(20, -8, -110), fov: 40, dur: 12, ease: EASE.linear });
-      await this.wait(3);
-      c.caption('Halvard Station', 'Calder high orbit', 5);
-      await s2;
-      // 3. the Wren at the dock
-      g.audio.boom(0.6);
-      const s3 = this.shot({ space: 'ship', from: V(-30, 9, -40), to: V(-25, 6.5, -46), look: V(0, 2, -4), lookTo: V(0, 2, -6), fov: 42, dur: 12, ease: EASE.linear, exterior: true, interior: false });
-      await this.wait(3.5);
+      await this.wait(5);
       c.titleOn('LONGLIGHT');
-      await s3;
-      // 4. along the hull
-      await this.shot({ space: 'ship', from: V(-15, 2.5, 30), to: V(-10.5, 3.2, 9), look: V(0, 3.0, -10), lookTo: V(0, 2.6, -18), fov: 44, dur: 10, ease: EASE.inOut, exterior: true, interior: false });
+      await s1;
       c.titleOff();
+      // 2. the bridge, shutters down
+      await this.shot({ space: 'ship', from: V(B + 2.6, 2.6, -2.5), to: V(B + 1.2, 2.3, -6), look: V(B, 1.2, -18), fov: 48, dur: 11, ease: EASE.linear });
+      // 3. the lounge, its windows blind
+      await this.shot({ space: 'ship', from: L.from, to: L.to, look: L.look, fov: 50, dur: 9, ease: EASE.linear });
       await c.fade(1, 2.5);
       c.cut();
       await this.wait(1);
@@ -192,9 +210,8 @@ export class Story {
       await this.wait(5);
       c.titleOff();
       await this.wait(2.5);
-      // 5. inside, toward the bunk
-      g.audio.setMood('quiet', 6);
-      const s5 = this.shot({ space: 'ship', from: V(1.0, 2.0, -5.0), to: V(0.6, 1.55, -3.4), look: V(-1.6, 0.85, -2.6), lookTo: V(-1.6, 0.8, -2.25), fov: 50, dur: 12, ease: EASE.inOut, interior: true, exterior: false });
+      // 4. quarters, toward the bunk
+      const s5 = this.shot({ space: 'ship', from: V(Q.x + 2.6, 1.9, Q.z + 2.6), to: V(Q.x + 1.6, 1.5, Q.z + 1.4), look: V(Q.x - 0.4, 0.7, Q.z), fov: 50, dur: 12, ease: EASE.inOut });
       c.fade(0, 3);
       await s5;
       await c.fade(1, 1.2);
@@ -204,24 +221,25 @@ export class Story {
 
     // ------------------------------------------------------------- wake
     step('wake', async () => {
-      const c = g.cinema, p = g.player;
+      const c = g.cinema, p = g.player, A = g.ship.anchors;
       c.end();
       g.ui.setHud(false);
-      p.mode = 'locked'; p.yaw = Math.PI; p.pitch = 1.25;
-      g.camera.position.copy(g.ship.anchors.wakeCam); p._applyRot();
+      g.ship.setDeck('quarters');
+      p.mode = 'locked'; p.yaw = A.wakeYaw; p.pitch = 0.12;
+      g.camera.position.copy(A.wakeCam); p._applyRot();
       await c.fade(0, 3);
-      await this.wait(2);
-      await this.wait(2.5);
-      await this.wait(1.2);
-      await p.moveTo(V(-1.3, 1.2, -2.2), -Math.PI / 2 + 0.25, 0.05, 2.6);
-      await p.moveTo(V(-0.5, EYE, -2.2), -Math.PI / 2 + 0.15, 0, 1.4);
-      p.setPose(V(-0.5, 0, -2.2), -Math.PI / 2 + 0.15, 0); p.mode = 'walk';
+      await this.wait(5.7);
+      const up = A.wakeUp;
+      await p.moveTo(V(A.wakeCam.x - 0.2, 1.2, A.wakeCam.z + 0.3), up.yaw + 0.35, 0.05, 2.6);
+      await p.moveTo(V(up.x, p.floor(up.x, up.z) + EYE, up.z), up.yaw, 0, 1.4);
+      p.place(up, up.yaw, 0); p.mode = 'walk';
       g.ui.setHud(true);
       p.lock();
       this.hint('WASD move · Shift run · mouse look · E interact · click if the mouse is free');
-      this.obj('Go aft to Engineering and bring the reactor online.');
-      g.audio.setMood('calm', 8);
-      await this.until(() => p.pos.z > g.ship.anchors.engEntryZ);
+      this.obj('The ship is on reserve power. Get to Engineering (Deck 6) and start the reactor.');
+      g.audio.setMood('quiet', 8);
+      const nag = this.on('deck', d => d === 'hall').then(() => { this.hint(null); this.obj('The main lift has no power. Take the service lift at the aft end of the concourse to Engineering.'); }).catch(() => {});
+      await this.until(() => g.ship.active === 'eng' && p.pos.z > A.engEntryZ);
       this.hint(null);
     });
 
@@ -246,40 +264,78 @@ export class Story {
       await this.until(() => ['life', 'helm', 'sensors', 'comms', 'drive'].every(id => s.loads[id].on && s.loads[id].powered));
       this.obj('Disconnect SHORE LINK. The ship runs on its own power now.');
       await this.until(() => !s.shore);
-      this.obj('Go to the bridge and take the helm.');
+      // main power: the ship wakes up around you
+      g.ship.setPower('main');
+      g.audio.boom(0.5);
+      this.obj('Go to the bridge (Deck 1) and take the helm.');
       await this.until(() => g.seatId === 'helm');
     });
 
     // ------------------------------------------------------------- undock
     step('undock', async () => {
       const c = g.cinema, f = g.flight;
-      if (g.seatId !== 'helm') { this.obj('Go to the bridge and take the helm.'); await this.until(() => g.seatId === 'helm'); }
+      if (g.seatId !== 'helm') { this.obj('Go to the bridge (Deck 1) and take the helm.'); await this.until(() => g.seatId === 'helm'); }
       this.obj('Release the docking clamps.');
       this.hint('Press SPACE to release the clamps');
       await this.on('key', k => k === 'Space');
       this.hint(null);
+      this.obj(null);
       g.audio.dock();
       g.player.addShake(0.5);
       await this.wait(1.2);
-      c.letterbox(true);
-      g.ui.setHelm(false); g.ui.setHud(false);
-      // back away from the arm, then turn toward the Seam
+      // blind, on instruments: back away from the arm, then come round toward the Seam
+      c.letterbox(true); g.ui.setHud(false);
       const st = g.world.station; st.updateMatrix();
       const away = V(1, 0, 0).applyQuaternion(st.quaternion);
-      const p1 = f.pos.clone().addScaledVector(away, 90).add(V(0, -25, 0));
+      const p1 = f.pos.clone().addScaledVector(away, 170).add(V(0, -40, 0));
       const q2 = quatLooking(p1, POS.seamAbove);
-      const fly1 = f.fly(p1, null, 15, { ease: EASE.inOut });
-      const puffs = setInterval(() => { g.ship.puffRCS((Math.random() * 8) | 0); }, 180);
-      await this.shot({ space: 'station', from: V(170, 40, -300), to: V(185, 30, -290), lookSpace: 'world', look: () => g.flight.pos, fov: 34, dur: 9, ease: EASE.linear, exterior: true, interior: false });
-      await this.shot({ space: 'ship', from: V(-20, -7, 34), to: V(-17, -5, 28), look: V(0, 2, -6), fov: 46, dur: 6, ease: EASE.linear, exterior: true, interior: false });
-      await fly1;
-      const fly2 = f.fly(p1.clone().addScaledVector(new THREE.Vector3(0, 0, -1).applyQuaternion(q2), 40), q2, 11, { ease: EASE.inOut, qease: EASE.inOutCubic });
-      await this.shot({ space: 'ship', from: V(26, 10, -36), to: V(30, 8, -28), look: V(0, 2, 4), fov: 40, dur: 11, ease: EASE.linear, exterior: true, interior: false });
-      await fly2;
-      clearInterval(puffs);
+      const thump = setInterval(() => { g.audio.hiss(null, 0.35, 0.08); if (Math.random() < 0.3) g.player.addShake(0.08); }, 900);
+      await f.fly(p1, null, 14, { ease: EASE.inOut });
+      g.audio.clunk(null, 0.6);
+      await f.fly(p1.clone().addScaledVector(new THREE.Vector3(0, 0, -1).applyQuaternion(q2), 40), q2, 11, { ease: EASE.inOut, qease: EASE.inOutCubic });
+      clearInterval(thump);
+      c.letterbox(false); g.ui.setHud(true);
+    });
+
+    // ------------------------------------------------------------- dawn: the bridge shutters open
+    step('dawn', async () => {
+      const c = g.cinema, A = g.ship.anchors, B = A.helmEye;
+      if (g.seatId !== 'helm') { this.obj('Go to the bridge (Deck 1) and take the helm.'); await this.until(() => g.seatId === 'helm'); }
+      this.obj('Clear of the station. Open the viewport.');
+      this.hint('Press V to open the shutters');
+      await this.on('key', k => k === 'KeyV');
+      this.hint(null); this.obj(null);
+      await this.wait(0.4);
+      c.letterbox(true);
+      g.ui.setHelm(false); g.ui.setHud(false);
+      g.audio.setMood('silence', 2);
+      await this.wait(1.5);
+      // the viewport's shutter rolls up
+      const bw = g.ship.windows.filter(w => w.deck === 'bridge');
+      for (const w of bw) { w.speed = 1 / 11; w.target = 1; }
+      g.audio.shutter(11, 1);
+      g.audio.riser(10, 0.4);
+      const sh1 = this.shot({ space: 'ship', from: V(B.x, B.y + 0.05, B.z + 0.4), to: V(B.x, B.y + 0.15, B.z - 0.5), look: V(B.x, 1.2, -19), lookTo: V(B.x, 1.45, -24), fov: 58, dur: 13, ease: EASE.inOut });
+      await this.wait(6);
+      g.audio.setMood('awe', 2);
+      g.audio.swell([45, 52, 57, 60, 64], 16);
+      await sh1;
+      // the whole bridge in the light
+      const sh2 = this.shot({ space: 'ship', from: V(B.x - 3.2, 2.9, -2.0), to: V(B.x - 1.8, 2.6, -6.5), look: V(B.x, 1.4, -20), fov: 54, dur: 12, ease: EASE.linear });
+      await this.wait(3);
+      c.caption('Calder', 'Halvard Station, high orbit', 6);
+      await sh2;
+      // and every other shutter on the ship follows
+      g.ship.setShutters('all', true);
+      for (const w of g.ship.windows) if (w.deck !== 'bridge') w.speed = 1 / 7;
+      const L = A.loungeView;
+      g.audio.shutter(7, 0.7);
+      await this.shot({ space: 'ship', from: L.from, to: L.to, look: L.look, fov: 50, dur: 8, ease: EASE.linear });
       c.end(); c.letterbox(false);
-      g.player.mode = 'seat'; g.camera.position.copy(g.player.seat?.eye || V(0, 1.28, -11.5));
+      g.ship.setDeck('bridge');
+      g.player.mode = 'seat'; g.camera.position.copy(g.player.seat?.eye || A.helmEye); g.player._applyRot();
       g.ui.setHelm(true); g.ui.setHud(true);
+      g.audio.setMood('calm', 8);
     });
 
     // ------------------------------------------------------------- burn to the Seam
@@ -341,10 +397,10 @@ export class Story {
       crisis = false;
       if (!s.loads.deflector.on) this.obj('Bus B is back. Switch the DEFLECTOR back on, then return to the helm.');
       else this.obj('Bus B is back. Return to the helm.');
-      await this.until(() => g.player.pos.z < g.ship.anchors.leaveEngZ || g.seatId === 'helm');
+      await this.until(() => (g.ship.active === 'eng' && g.player.pos.z < g.ship.anchors.leaveEngZ) || g.seatId === 'helm');
       // ---- fire behind you
       g.startFire();
-      this.obj('Fire in the corridor junction. Grab the extinguisher in crew quarters and put it out.');
+      this.obj('Fire in the Engineering corridor junction. Grab the extinguisher by the Deck 6 lift and put it out.');
       await this.until(() => !g.fire.on);
       g.audio.setMood('calm', 8);
       g.maxThrottle = 0.06;
@@ -364,10 +420,10 @@ export class Story {
       g.audio.boom(1);
       const outPos = f.pos.clone().add(V(0, -260, 0)).addScaledVector(POS.ys.clone().sub(f.pos).normalize(), 160);
       const fly = f.fly(outPos, quatLooking(outPos, POS.ys), 34, { ease: EASE.inOut, qease: EASE.inOutCubic });
-      await this.shot({ space: 'ship', from: V(-34, -16, 44), to: V(-26, -12, 32), look: V(0, 6, -12), lookTo: V(0, 22, -60), fov: 58, dur: 12, ease: EASE.linear, exterior: true, interior: false });
+      await this.shot({ space: 'ship', from: V(-160, -70, 260), to: V(-130, -55, 200), look: V(0, 20, -40), lookTo: V(0, 60, -300), fov: 58, dur: 12, ease: EASE.linear, exterior: true, interior: false });
       const below = POS.seamBelow.clone();
       await this.shot({ space: 'world', from: below.clone().add(V(2600, -1500, 3200)), to: below.clone().add(V(2200, -1350, 2700)), look: V(0, -600, 0), fov: 50, dur: 14, ease: EASE.linear, exterior: true, interior: false });
-      await this.shot({ space: 'ship', from: V(0, 1.42, -10.55), to: V(0, 1.38, -11.0), look: V(0.2, 2.9, -14), lookTo: V(0, 2.4, -18), fov: 70, dur: 10, ease: EASE.inOut, interior: true, exterior: false });
+      { const B = g.ship.anchors.helmEye; await this.shot({ space: 'ship', from: V(B.x, B.y, B.z + 0.4), to: V(B.x, B.y - 0.04, B.z - 0.2), look: V(B.x + 0.2, 2.6, -19), lookTo: V(B.x, 2.2, -26), fov: 70, dur: 10, ease: EASE.inOut, interior: true, exterior: false }); }
       await fly;
       c.end(); c.letterbox(false);
       g.flight.vel.set(0, 0, 0);
@@ -456,13 +512,13 @@ export class Story {
       g.audio.setMood('silence', 3);
       g.audio.riser(9, 0.8);
       // POV: looking out of the window
-      await this.shot({ space: 'ship', from: V(0, 1.3, -11.2), to: V(0, 1.32, -12.0), look: V(0, 1.6, -20), lookTo: V(0, 1.7, -22), fov: 62, dur: 9, ease: EASE.inOut, interior: true, exterior: false });
+      { const B = g.ship.anchors.helmEye; await this.shot({ space: 'ship', from: V(B.x, B.y, B.z), to: V(B.x, B.y + 0.02, B.z - 0.8), look: V(B.x, 1.5, -24), lookTo: V(B.x, 1.6, -27), fov: 62, dur: 9, ease: EASE.inOut, interior: true, exterior: false }); }
       this.garble = 0.5;
       g.audio.boom(1.3);
       g.audio.setMood('reveal', 1);
       g.audio.swell([45, 52, 57, 60, 64], 18);
       w.wakeStructure();
-      await this.shot({ space: 'ship', from: V(10, 7, 44), to: V(7, 5.5, 32), look: V(0, 2, -60), lookTo: V(0, 2, -90), fov: 50, dur: 16, ease: EASE.linear, exterior: true, interior: false });
+      await this.shot({ space: 'ship', from: V(40, 45, 250), to: V(30, 38, 190), look: V(0, 10, -300), lookTo: V(0, 10, -450), fov: 50, dur: 16, ease: EASE.linear, exterior: true, interior: false });
       const sq = w.structure.quaternion;
       const n = V(0, 1, 0).applyQuaternion(sq);
       const side = V(1, 0, 0).applyQuaternion(sq);
@@ -470,7 +526,7 @@ export class Story {
       await this.shot({ space: 'world', from: wide, to: wide.clone().lerp(POS.ys, 0.12), look: POS.ys, fov: 48, dur: 18, ease: EASE.linear, exterior: true, interior: false });
       this.garble = 0.85;
       g.audio.setStatic(0.05);
-      await this.shot({ space: 'ship', from: V(-0.4, 1.6, -9.3), to: V(-0.9, 1.6, -8.9), look: V(-1.98, 1.5, -8.6), fov: 46, dur: 8, ease: EASE.inOut, interior: true, exterior: false });
+      { const C = g.ship.anchors.commsView; await this.shot({ space: 'ship', from: C.from, to: C.to, look: C.look, fov: 46, dur: 8, ease: EASE.inOut, interior: true, exterior: false }); }
       g.screens.logComm('RELAY 9', 'CARRIER DETECTED · SOURCE: NOT RELAY 9');
       await this.wait(1);
       await c.fade(1, 4);
@@ -482,7 +538,7 @@ export class Story {
       c.titleOff();
       await this.wait(3);
       c.letterbox(false);
-      { const b = g.ship.anchors.bridgeSpawn; g.player.setPose(b.clone(), 0, 0.12); g.player.mode = 'walk'; g.camera.position.set(b.x, EYE, b.z); }
+      { const b = g.ship.anchors.bridgeSpawn; g.ship.setDeck('bridge'); g.player.place(b, 0, 0.12); g.player.mode = 'walk'; }
       g.ui.setHud(true);
       await c.fade(0, 3);
       this.obj('End of Chapter One. Thank you for playing. The ship is yours. Fly around if you like.');

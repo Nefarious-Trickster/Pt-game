@@ -5,28 +5,19 @@ import { panelTexture } from './world.js';
 import { LOGV_PARS, LOGV, LOGF_PARS, LOGF, NOISE } from './shaders.js';
 
 // Ship-local frame: +y up, -z forward, floor at y=0. Metres.
-export const WALK = [
-  // [x0, x1, z0, z1] walkable rectangles (already inset for body radius)
-  [-0.95, 0.95, -11.35, -7.0],   // bridge walkway
-  [-1.25, 1.25, -7.4, -6.85],    // bridge aft bay
-  [-0.35, 0.4, -7.0, -5.2],      // bulkhead doors
-  [-1.25, 1.25, -5.3, -4.75],    // crew fore bay
-  [-0.95, 0.95, -5.0, -0.5],     // crew walkway
-  [-0.5, 0.65, -0.8, 0.4],       // crew aft opening
-  [-0.6, 0.6, 0.0, 14.4],        // corridor
-  [-0.55, 0.55, 14.2, 15.3],     // engineering door
-  [-1.3, 1.3, 15.0, 29.2],       // engineering hall
-];
-// obstacles: boxes [x0,x1,z0,z1] or circles {c:[x,z], r}
-export const OBST = [
-  [-1.0, 1.0, -11.6, -9.65],     // helm console + seat
-  [0.3, 1.7, 17.65, 19.9],       // pump A
-  [0.3, 1.7, 22.7, 24.9],        // pump B
-  { c: [1.35, 20.55], r: 0.35 },  // bleed valve
-  { c: [1.35, 27.4], r: 0.35 },  // radiator drive
-  [-1.6, -1.15, 18.1, 22.1],     // breaker panels
-  [-1.7, -0.75, 26.3, 27.7],     // battery bank
-  { c: [0, 30.9], r: 1.3 },      // reactor
+// Decks: each sits at its own x offset in ship space, far enough apart that they never see each other.
+export const ISL = {
+  bridge:   { x: 60,  code: 'D1', name: 'Bridge', fill: 0.35 },
+  quarters: { x: 100, code: 'D2', name: "Captain's Quarters", fill: 0.45 },
+  lounge:   { x: 130, code: 'D2', name: 'Observation Lounge', fill: 0.3 },
+  hall:     { x: 200, code: 'D4', name: 'Main Concourse', fill: 2.2, ground: 0x6a7078 },
+  eng:      { x: 0,   code: 'D6', name: 'Engineering', fill: 0.12 },
+};
+// decks that exist on the ship but are not open yet (shown on the lift panel)
+export const SEALED = [
+  { after: 'lounge', code: 'D3', name: 'Crew Habitat' },
+  { after: 'hall', code: 'D5', name: 'Cargo & Hangar' },
+  { after: 'eng', code: 'D7', name: 'Drive Section' },
 ];
 
 const tv = new THREE.Vector3();
@@ -69,6 +60,27 @@ function mergedModel(name) {
   return merged.get(name);
 }
 
+// split a mesh into its connected pieces (triangles that share a vertex position)
+function glassPieces(geo) {
+  const g = geo.index ? geo.toNonIndexed() : geo, P = g.attributes.position, nt = P.count / 3;
+  const key = i => `${P.getX(i).toFixed(3)},${P.getY(i).toFixed(3)},${P.getZ(i).toFixed(3)}`;
+  const par = [...Array(nt).keys()], find = a => { while (par[a] !== a) a = par[a] = par[par[a]]; return a; };
+  const seen = new Map();
+  for (let t = 0; t < nt; t++) for (let k = 0; k < 3; k++) { const kk = key(t * 3 + k); if (seen.has(kk)) par[find(t)] = find(seen.get(kk)); else seen.set(kk, t); }
+  const groups = new Map();
+  for (let t = 0; t < nt; t++) { const r = find(t); if (!groups.has(r)) groups.set(r, []); groups.get(r).push(t); }
+  if (groups.size === 1) return [geo];
+  return [...groups.values()].map(ts => {
+    const out = new THREE.BufferGeometry(), names = Object.keys(g.attributes);
+    for (const n of names) {
+      const a = g.attributes[n], arr = new Float32Array(ts.length * 3 * a.itemSize);
+      ts.forEach((t, j) => { for (let k = 0; k < 3; k++) for (let c = 0; c < a.itemSize; c++) arr[(j * 3 + k) * a.itemSize + c] = a.getComponent(t * 3 + k, c); });
+      out.setAttribute(n, new THREE.BufferAttribute(arr, a.itemSize));
+    }
+    return out;
+  });
+}
+
 function uvScaleBox(geo, w, h, d, tile = 2) {
   const uv = geo.attributes.uv;
   const dims = [[d, h], [d, h], [w, d], [w, d], [w, h], [w, h]];
@@ -86,14 +98,14 @@ export class Ship {
     this.interior = new THREE.Group(); this.root.add(this.interior);
     this.exterior = new THREE.Group(); this.root.add(this.exterior);
     this.interactables = [];
-    this.lights = { bridge: [], commons: [], eng: [], corridor: [] }; this.vlights = [];
+    this.lights = {}; this.vlights = []; this.windows = []; this.power = 'main'; this.powerT = 99;
     this.strips = [];
     this.doors = [];
     this.occluders = [];
     this.alarm = 0; this.time = 0;
     this._materials(renderer);
-    this.kits = []; this.roomKits = {};
-    this._interior(); this._buildPool();
+    this.kits = []; this.roomKits = {}; this.kitMats = [];
+    this._interior(); this._buildPool(); this.loadNav(); this.setDeck('eng');
     this._exterior();
     swapEnv(renderer, 'aircraft_workshop_01_1k', this.envMap, [this.interior, this.exterior], env => { this.envMap = env; });
     this.interior.traverse(o => { if (o.isMesh && !o.userData.noShadow) { o.castShadow = true; o.receiveShadow = true; } });
@@ -119,6 +131,10 @@ export class Ship {
       stripRed: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.2, 0.0, 0.0) }),
       ledG: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.3, 3, 1) }),
       ledA: new THREE.MeshBasicMaterial({ color: new THREE.Color(3, 1.5, 0.2) }),
+      // marks where a window is visible, so the hull shell is not drawn there
+      stencil: new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, side: THREE.DoubleSide, stencilWrite: true, stencilRef: 1, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp }),
+      // dark hull structure behind every room: a seam in a model shows this, never space
+      shell: new THREE.MeshStandardMaterial({ color: 0x0d0f11, roughness: 0.92, metalness: 0.2, side: THREE.BackSide, stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc, stencilFail: THREE.KeepStencilOp, stencilZFail: THREE.KeepStencilOp, stencilZPass: THREE.KeepStencilOp }),
     };
     this.M.stripWarm.userData.base = this.M.stripWarm.color.clone();
     this.M.stripTeal.userData.base = this.M.stripTeal.color.clone();
@@ -171,7 +187,7 @@ export class Ship {
     this.lights[room].push(l); return l;
   }
   // place a scanned prop (Poly Haven, CC0); loads in the background, primitives stay out of the way meanwhile
-  prop(name, x, y, z, ry = 0, scale = 1, parent = this.interior) {
+  prop(name, x, y, z, ry = 0, scale = 1, parent = this._cur || this.interior) {
     const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; g.scale.setScalar(scale); parent.add(g);
     g.name = 'prop:' + name; (this.props || (this.props = [])).push(g);
     loadGLTF('p_' + name).then(gl => {
@@ -190,20 +206,16 @@ export class Ship {
     this.pool = [];
     for (let i = 0; i < POOL; i++) { const l = new THREE.PointLight(0xffffff, 0, 1, 2); this.interior.add(l); this.pool.push(l); }
     this.beaconPool = [];
+    // soft bounce light for the deck you are on (big rooms need more than six point lights can give)
+    this.fill = new THREE.HemisphereLight(0xc4d4e2, 0x1c1f22, 0); this.interior.add(this.fill);
     for (let i = 0; i < BEACON_POOL; i++) { const l = new THREE.SpotLight(0xff2010, 0, 10, 0.5, 0.6, 1.5); this.interior.add(l, l.target); this.beaconPool.push(l); }
   }
   // assign the real lights to the virtual lights that matter most from where the camera is
   updatePool(camera, dt) {
     if (!this.pool) return;
     const cam = this.interior.worldToLocal(camera.getWorldPosition(tv));
-    // rooms out of sight are not drawn: doors only open within 2.4 m, so the bridge is hidden aft of
-    // the crew module and engineering is hidden until you reach its door
-    const vb = cam.z < -3.3, ve = cam.z > 12.0;
-    if (vb !== this._vb || ve !== this._ve) {
-      this._vb = vb; this._ve = ve; this.visChanged = true;
-      for (const k of this.roomKits.bridge || []) k.visible = vb;
-      for (const k of this.roomKits.eng || []) k.visible = ve;
-    }
+    // only the deck the camera is on is drawn
+    if (this.interior.visible) { const d = this.deckAt(cam.x); if (d !== this.active) this.setDeck(d); }
     const vs = this.vlights;
     for (const v of vs) { const d = v.position.distanceTo(cam); v.score = v.intensity > 0.001 ? d - v.distance * 0.35 : 1e9; }
     vs.sort((a, b) => a.score - b.score);
@@ -222,7 +234,7 @@ export class Ship {
   interact(id, x, y, z, w, h, d, opts = {}) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshBasicMaterial({ visible: false }));
     m.position.set(x, y, z); m.userData.noShadow = true; m.userData.interact = id;
-    this.interior.add(m);
+    (this._cur || this.interior).add(m);
     const it = { id, mesh: m, hold: opts.hold || 0, label: opts.label || id, pos: m.position };
     this.interactables.push(it);
     return it;
@@ -234,7 +246,7 @@ export class Ship {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
     m.position.set(x, y, z); m.rotation.order = 'YXZ'; m.rotation.y = ry; m.rotation.x = rx;
     m.userData.noShadow = true;
-    this.interior.add(m);
+    (this._cur || this.interior).add(m);
     return { canvas: c, ctx: c.getContext('2d'), tex, mesh: m };
   }
 
@@ -242,14 +254,16 @@ export class Ship {
   // Every room is a downloaded model. Meshes are merged per material at load time so a room costs a handful
   // of draw calls. Hand-made geometry is limited to screens, status lamps and invisible interaction volumes.
   kit(name, x, y, z, ry = 0, s = 1, opts = {}) {
-    const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; g.scale.setScalar(s); g.name = 'kit:' + name;
+    const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.y = ry; g.scale.setScalar(s); g.name = 'kit:' + name; if (opts.nonav) g.userData.nonav = true;
     (opts.parent || this.interior).add(g); this.kits.push(g);
     if (opts.room) (this.roomKits[opts.room] ||= []).push(g);
     g.ready = mergedModel(name).then(parts => {
       for (const { geo, mat } of parts) {
-        mat.envMap = this.envMap; mat.envMapIntensity = opts.env ?? 0.32;
+        mat.envMap = this.envMap; mat.envMapIntensity = opts.env ?? 0.32; mat.userData.env0 = mat.envMapIntensity;
+        if (!this.kitMats.includes(mat)) this.kitMats.push(mat);
         if (opts.double) mat.side = THREE.DoubleSide;
         if (mat.map) mat.map.anisotropy = 8;
+        if (mat.emissive && !mat.userData.glow && (mat.emissive.r + mat.emissive.g + mat.emissive.b) > 0.01) { mat.userData.glow = mat.emissiveIntensity ?? 1; (this.glowMats ||= []).push(mat); }
         const m = new THREE.Mesh(geo, mat); m.castShadow = opts.cast !== false; m.receiveShadow = true;
         m.userData.kit = name; g.add(m);
       }
@@ -261,200 +275,369 @@ export class Ship {
   L(room, color, intensity, dist, x, y, z) {
     const l = this.vlight(color, intensity, dist); l.position.set(x, y, z);
     l.userData.base = { color: new THREE.Color(color), intensity };
-    this.lights[room].push(l); return l;
+    (this.lights[room] ||= []).push(l); return l;
   }
   lamp(x, y, z, r = 0.03) {
     const m = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.3, 0.3, 0.3) }));
-    m.position.set(x, y, z); m.userData.noShadow = true; this.interior.add(m); return m;
+    m.position.set(x, y, z); m.userData.noShadow = true; (this._cur || this.interior).add(m); return m;
   }
   // a wall monitor: dark bezel + canvas screen, facing direction ry
   monitor(w, h, x, y, z, ry, res) {
     const s = this.screen(w, h, x, y, z, ry, 0, res);
     const b = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, h + 0.08, 0.05), this.M.bezel);
-    b.position.set(x, y, z); b.rotation.y = ry; b.translateZ(-0.03); this.interior.add(b);
+    b.position.set(x, y, z); b.rotation.y = ry; b.translateZ(-0.03); (this._cur || this.interior).add(b);
     return s;
   }
   // a sliding panel inside a module: slides along the module's local x
   slider(obj, x, z, travel) { this.doors.push({ obj, x, z, travel, x0: obj.position.x, w: 1.4, open: 0 }); }
 
+  // ---------------------------------------------------------------- decks
+  // The ship is a set of decks ("islands"), each a group of downloaded rooms placed side by side in ship
+  // space far enough apart that they never meet. Only the deck you are on is drawn. Lifts move you between
+  // them. Every deck is wrapped in a dark hull shell so a seam in a model never shows space, and real
+  // windows punch through that shell with a stencil, behind armoured shutters.
+  island(id) {
+    const def = ISL[id];
+    const g = new THREE.Group(); g.name = 'deck:' + id; this.interior.add(g);
+    this.decks[id] = { id, def, group: g, kits: [], windows: [], lights: [], hasSun: false };
+    return g;
+  }
   _interior() {
     const M = this.M, A = this.anchors = {};
     M.bezel = new THREE.MeshStandardMaterial({ color: 0x0c0e10, roughness: 0.35, metalness: 0.6 });
     const PI = Math.PI;
+    this.decks = {};
+    this.lifts = [];
 
-    // ---- BRIDGE: hall module turned to face forward; its open end is the viewport (z -12 .. -6.08)
-    const bridge = this.kit('m_module', 0.47, 0.2607, -10.09, PI, 1, { room: 'bridge' });
-    const bdoor = this.kit('m_moddoor', 0, 0, 0, 0, 1, { parent: bridge, double: true });
-    this.slider(bdoor, 0, -6.1, 1.35);
-    // viewport glass (faint reflections only; space stays black)
-    { const m = new THREE.Mesh(new THREE.PlaneGeometry(2.9, 2.6), M.glass); m.position.set(0, 1.35, -11.96); m.userData.noShadow = true; m.renderOrder = 5; this.interior.add(m); }
-    // helm: cockpit console + seat, pilot faces -z
-    this.kit('m_helm', 0.18, -0.36, -10.51, PI, 1, { env: 0.5, room: 'bridge' });
-    A.helmEye = new THREE.Vector3(0, 1.3, -10.1); A.helmStand = new THREE.Vector3(0, 0, -9.2);
-    A.bridgeSpawn = new THREE.Vector3(0, 0, -9.2);
-    this.helmScreens = [
-      this.screen(0.5, 0.3, -0.62, 1.0, -11.12, 0.35, -0.5, [512, 320]),
-      this.screen(0.62, 0.34, 0, 1.0, -11.2, 0, -0.5, [640, 360]),
-      this.screen(0.5, 0.3, 0.62, 1.0, -11.12, -0.35, -0.5, [512, 320]),
-    ];
-    this.throttleLever = new THREE.Object3D(); this.interior.add(this.throttleLever);
-    this.interact('helm', 0, 0.9, -10.3, 1.6, 1.8, 1.4, { label: 'Take the helm' });
-    // side stations: engineering (starboard) and comms (port) monitors on the hull wall
-    this.engScreen = this.monitor(1.3, 0.74, 1.87, 1.5, -9.3, -PI / 2, [768, 436]);
-    this.interact('engBridge', 1.6, 1.4, -9.3, 0.6, 1.2, 1.4, { label: 'Use engineering station' });
-    A.engBridgeEye = new THREE.Vector3(0.75, 1.55, -9.3); A.engBridgeYaw = -PI / 2;
-    this.commsScreen = this.monitor(1.1, 0.64, -1.88, 1.5, -9.3, PI / 2, [512, 298]);
-    this.interact('comms', -1.6, 1.4, -9.3, 0.6, 1.2, 1.4, { label: 'Comms log' });
-    this.holo = null;
-    this.L('bridge', 0xdfe8f0, 3.2, 7, 0, 2.35, -9.2);
-    this.L('bridge', 0x7fd8ff, 0.8, 2.5, 0, 1.25, -11.2);
-    this.L('bridge', 0xffd6a8, 0.9, 3.5, 1.7, 1.6, -7.2);
-
-    // ---- CREW QUARTERS: second hall module, door end forward (z -6.08 .. -0.16)
-    const crew = this.kit('m_module', -0.47, 0.2607, -2.07, 0);
-    const cdoor = this.kit('m_moddoor', 0, 0, 0, 0, 1, { parent: crew, double: true });
-    this.slider(cdoor, 0, -6.06, 1.35);
-    // bunk: the port bench bay
-    A.wakeCam = new THREE.Vector3(-1.55, 0.72, -2.3);
-    this.interact('bunk', -1.6, 0.7, -2.3, 0.8, 0.8, 2.0, { label: 'Bunk' });
-    this.termScreen = this.monitor(0.9, 0.56, 1.93, 1.45, -2.3, -PI / 2, [480, 300]);
-    this.interact('terminal', 1.6, 1.4, -2.3, 0.9, 1.2, 1.2, { label: 'Read messages' });
-    this.extinguisher = new THREE.Group(); this.extinguisher.position.set(1.25, 0, -4.95); this.interior.add(this.extinguisher);
+    // =========================================================== ENGINEERING DECK (D6), at the ship origin
+    const E = this.island('eng'); this._cur = E;
+    // crew rest / locker module: its fore door is the deck's lift
+    const crew = this.kit('m_module', -0.47, 0.2607, -2.07, 0, 1, { parent: E });
+    this.kit('m_moddoor', 0, 0, 0, 0, 1, { parent: crew, double: true });
+    this.lift('eng', new THREE.Vector3(0, 0, -5.0), PI, new THREE.Vector3(0, 1.2, -5.95), 1.6, 'Lift');
+    this.extinguisher = new THREE.Group(); this.extinguisher.position.set(1.25, 0, -4.95); E.add(this.extinguisher);
     this.prop('extinguisher', 0, 0, 0, -PI / 2, 1.1, this.extinguisher);
     this.interact('extinguisher', 1.25, 0.5, -4.95, 0.6, 1.0, 0.6, { label: 'Take extinguisher' });
-    this.L('commons', 0xffd9b0, 2.2, 6, 0, 2.35, -3.0);
-    this.L('commons', 0xffb070, 0.9, 2.6, -1.5, 1.5, -2.3);
-
-    // ---- CORRIDOR: long service spine with windows (z -0.16 .. 14.65)
-    this.kit('m_corr', 0.125, 0.0723, 1.79, -PI / 2);
-    for (const z of [1.5, 5.5, 9.5, 13.2]) this.L('corridor', 0xcfe2ff, 1.3, 4.5, 0, 2.75, z);
-    this.junction = this.prop('powerbox', 0.856, 1.05, 13.5, -PI / 2, 1.0);
+    this.L('eng', 0xffd9b0, 2.2, 6, 0, 2.35, -3.0);
+    this.L('eng', 0xffb070, 0.9, 2.6, -1.5, 1.5, -2.3);
+    // corridor with the junction box
+    this.kit('m_corr', 0.125, 0.0723, 1.79, -PI / 2, 1, { parent: E });
+    for (const z of [1.5, 5.5, 9.5, 13.2]) this.L('eng', 0xcfe2ff, 1.3, 4.5, 0, 2.75, z);
+    this.junction = this.prop('powerbox', 0.856, 1.05, 13.5, -PI / 2, 1.0, E);
     this.firePos = new THREE.Vector3(0.72, 1.2, 13.5);
     this.interact('fire', 0.55, 1.2, 13.5, 0.8, 1.4, 1.2, { label: 'Fight the fire', hold: 4 });
-    A.engEntryZ = 15.2; A.leaveEngZ = 11.8;
-
-    // ---- ENGINEERING: industrial hall (z 14.65 .. 33.05), reactor at the aft end
+    A.engEntryZ = 15.2; A.leaveEngZ = 11.8; A.engSpawn = new THREE.Vector3(0, 0, 16.2);
+    // engineering hall, reactor at the aft end
     const ES = 0.0807;
-    this.kit('m_eng', -0.05, 0, 15.80, 0, ES, { env: 0.16, room: 'eng' });
-    const edoor = this.kit('m_engdoor', -0.05, 0, 15.80, 0, ES, { double: true, env: 0.16 });
+    this.kit('m_eng', -0.05, 0, 15.80, 0, ES, { env: 0.16, parent: E });
+    const edoor = this.kit('m_engdoor', -0.05, 0, 15.80, 0, ES, { double: true, env: 0.16, parent: E, nonav: true });
     this.slider(edoor, 0, 14.7, 28 * ES);
-    // reactor
     this.reactorGlow = [];
-    this.kit('m_reactor', 0, 0, 30.9, PI / 4, 0.62, { env: 0.6, room: 'eng', onLoad: (g, parts) => {
+    this.kit('m_reactor', 0, 0, 30.9, PI / 4, 0.62, { env: 0.6, parent: E, onLoad: (g, parts) => {
       for (const { mat } of parts) if (mat.emissive && (mat.emissive.r + mat.emissive.g + mat.emissive.b) > 0.01) { mat.userData.e0 = mat.emissiveIntensity || 1; this.reactorGlow.push(mat); }
     } });
     this.reactorLight = this.L('eng', 0x4fa8ff, 0, 9, 0, 1.9, 30.2);
     this.coreMat = { uniforms: { uTime: { value: 0 }, uPower: { value: 0 }, uTemp: { value: 0 } } };
     A.reactor = new THREE.Vector3(0, 2, 30.9);
-    // coolant pumps (starboard)
     this.pumpParts = {};
     for (const [id, z] of [['A', 18.775], ['B', 23.8]]) {
-      const g = new THREE.Group(); g.position.set(0.79, 0, z); this.interior.add(g);
+      const g = new THREE.Group(); g.position.set(0.79, 0, z); E.add(g);
       const body = new THREE.Group(); g.add(body);
-      this.kit('m_power', 0, 0, 0, -PI / 2, 0.0023, { parent: body, env: 0.3, room: 'eng' });
+      this.kit('m_power', 0, 0, 0, -PI / 2, 0.0023, { parent: body, env: 0.3 });
       const lamp = this.lamp(0.565, 0.6, z - 0.8, 0.035);
       const fan = new THREE.Object3D(); g.add(fan);
       this.pumpParts[id] = { fan, lamp, body };
     }
-    // bleed valve beside pump A, radiator manual drive beside pump B
-    this.valveWheel = this.kit('m_valve', 1.35, 0, 20.55, 0, 1.0, { room: 'eng' });
+    this.valveWheel = this.kit('m_valve', 1.35, 0, 20.55, 0, 1.0, { parent: E });
     this.interact('valveA', 1.3, 0.6, 20.55, 0.6, 1.2, 0.6, { label: 'Bleed pump A', hold: 3.5 });
-    this.crank = this.kit('m_valve', 1.35, 0, 27.4, 1.2, 1.15, { room: 'eng' });
+    this.crank = this.kit('m_valve', 1.35, 0, 27.4, 1.2, 1.15, { parent: E });
     this.interact('crank', 1.3, 0.6, 27.4, 0.6, 1.2, 0.6, { label: 'Crank radiator wing', hold: 6 });
-    // main breakers (port wall)
     this.breakers = {};
     for (const [b, z] of [['A', 18.9], ['B', 21.3]]) {
-      this.kit('m_wallcon', -1.42, 1.3, z, PI / 2, 0.75, { room: 'eng' });
-      const handle = new THREE.Object3D(); handle.position.set(-1.25, 1.1, z); this.interior.add(handle);
+      this.kit('m_wallcon', -1.42, 1.3, z, PI / 2, 0.75, { parent: E });
+      const handle = new THREE.Object3D(); handle.position.set(-1.25, 1.1, z); E.add(handle);
       const lamp = this.lamp(-1.24, 1.82, z, 0.04);
       this.breakers[b] = { handle, lamp };
       this.interact('breaker' + b, -1.2, 1.3, z, 0.5, 1.0, 1.4, { label: 'Breaker ' + b });
     }
-    // reactor control panel (port)
     this.engLocalScreen = this.monitor(1.5, 0.86, -1.84, 1.75, 24.0, PI / 2, [768, 440]);
     this.interact('engLocal', -1.2, 1.5, 24.0, 0.8, 1.4, 1.6, { label: 'Reactor control panel' });
     A.engLocalEye = new THREE.Vector3(-0.6, 1.7, 24.0); A.engLocalYaw = PI / 2;
-    // battery bank (port)
-    this.kit('m_column', -1.338, 0, 27.0, 0, 0.6, { env: 0.3, room: 'eng' });
+    this.kit('m_column', -1.338, 0, 27.0, 0, 0.6, { env: 0.3, parent: E });
     this.battLeds = [];
-    for (let r = 0; r < 12; r++) for (let c = 0; c < 2; c++) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.025, 0.05), M.ledG); l.position.set(-0.975, 0.55 + r * 0.06, 26.62 + c * 0.07); l.userData.noShadow = true; this.interior.add(l); this.battLeds.push(l); }
+    for (let r = 0; r < 12; r++) for (let c = 0; c < 2; c++) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.025, 0.05), M.ledG); l.position.set(-0.975, 0.55 + r * 0.06, 26.62 + c * 0.07); l.userData.noShadow = true; E.add(l); this.battLeds.push(l); }
     this.L('eng', 0xcfe0f0, 1.4, 6, 0, 3.7, 17.0);
     this.L('eng', 0xcfe0f0, 1.2, 6, 0, 3.7, 22.0);
     this.L('eng', 0xffc890, 0.7, 3.5, 1.0, 1.5, 19.5);
     this.L('eng', 0xffb070, 0.8, 3, -1.0, 1.6, 24.0);
-    // alarm beacons
     this.beacons = [];
-    for (const [x, y, z] of [[0, 2.76, -5.0], [0, 2.81, 2.0], [0, 4.4, 18.0], [0, 4.4, 28.0]]) {
-      const b = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.12, 12), M.stripRed); b.position.set(x, y, z); b.userData.noShadow = true; this.interior.add(b);
-      this.beacons.push({ b, target: new THREE.Vector3(x + 1, y - 0.5, z), intensity: 0 });
+    for (const [x, y, z] of [[0, 2.76, -5.0], [0, 2.81, 2.0], [0, 4.4, 18.0], [0, 4.4, 28.0]]) this.beacon(E, x, y, z);
+    this.shell('eng', -3.2, 3.2, -0.6, 5.6, -7.4, 34.2);
+
+    // =========================================================== BRIDGE (D1): grand command deck, viewport forward
+    const BX = ISL.bridge.x;
+    const B = this.island('bridge'); this._cur = B;
+    this.kit('r_bridge', BX - 0.53, 0, 0, 0, 1, { parent: B, env: 0.45, onLoad: (g, parts) => this._kitWindows('bridge', g, parts, new THREE.Vector3(0, 0, -1)) });
+    // the starboard door at the end of the cross aisle is the lift
+    this.lift('bridge', new THREE.Vector3(BX + 4.4, 0, -5.3), PI / 2, new THREE.Vector3(BX + 5.3, 1.2, -5.3), 1.6, 'Lift');
+    // helm: centre chair at the forward stations
+    A.helmEye = new THREE.Vector3(BX, 1.42, -15.05); A.helmStand = new THREE.Vector3(BX, 0, -13.6);
+    A.bridgeSpawn = new THREE.Vector3(BX, 0, -9.0);
+    this.helmScreens = [
+      this.screen(0.52, 0.32, BX - 0.66, 1.06, -15.95, 0.3, -0.62, [512, 320]),
+      this.screen(0.64, 0.36, BX, 1.06, -16.02, 0, -0.62, [640, 360]),
+      this.screen(0.52, 0.32, BX + 0.66, 1.06, -15.95, -0.3, -0.62, [512, 320]),
+    ];
+    this.throttleLever = new THREE.Object3D(); B.add(this.throttleLever);
+    this.interact('helm', BX, 0.9, -15.1, 1.6, 1.8, 1.4, { label: 'Take the helm' });
+    this.engScreen = this.monitor(1.3, 0.74, BX + 4.95, 1.55, -9.6, -PI / 2, [768, 436]);
+    this.interact('engBridge', BX + 4.5, 1.4, -9.6, 0.8, 1.2, 1.4, { label: 'Use engineering station' });
+    A.engBridgeEye = new THREE.Vector3(BX + 3.7, 1.6, -9.6); A.engBridgeYaw = -PI / 2;
+    this.commsScreen = this.monitor(1.1, 0.64, BX - 4.95, 1.55, -9.6, PI / 2, [512, 298]);
+    this.interact('comms', BX - 4.5, 1.4, -9.6, 0.8, 1.2, 1.4, { label: 'Comms log' });
+    A.commsView = { from: new THREE.Vector3(BX - 3.2, 1.6, -10.2), to: new THREE.Vector3(BX - 3.7, 1.6, -9.9), look: new THREE.Vector3(BX - 4.95, 1.55, -9.6) };
+    this.holo = null;
+    this.L('bridge', 0xe8eef4, 2.6, 9, BX, 3.0, -10.5);
+    this.L('bridge', 0xe8eef4, 2.0, 8, BX, 3.0, -3.5);
+    this.L('bridge', 0xdbe6ee, 1.8, 8, BX, 2.9, -16.5);
+    this.L('bridge', 0x9fd6ff, 0.8, 3, BX, 1.3, -16.4);
+    this.beacon(B, BX, 3.1, -6.0);
+    this.shell('bridge', BX - 7.4, BX + 7.6, -1.6, 5.0, -21.4, 1.6);
+
+    // =========================================================== CAPTAIN'S QUARTERS (D2)
+    const QX = ISL.quarters.x;
+    const Q = this.island('quarters'); this._cur = Q;
+    this.kit('r_quarters', QX, 0, 0, 0, 1, { parent: Q, env: 0.35 });
+    this.lift('quarters', new THREE.Vector3(QX + 3.3, 0, 1.6), PI / 2, new THREE.Vector3(QX + 3.95, 1.1, 1.6), 1.4, 'Door');
+    A.wakeCam = new THREE.Vector3(QX + 0.2, 0.86, -2.2);
+    A.wakeYaw = 2.3;
+    A.wakeUp = { x: QX - 0.4, z: -0.7, yaw: PI / 2 + 0.3 };
+    this.interact('bunk', QX - 0.5, 0.6, -2.2, 2.0, 0.8, 1.8, { label: 'Bunk' });
+    this.termScreen = this.screen(0.36, 0.22, QX + 0.25, 1.06, -0.31, -PI / 2, 0, [480, 300]); this.termScreen.mesh.visible = false; // the desk's own monitors are the terminal
+    this.interact('terminal', QX - 0.1, 1.1, -0.31, 0.8, 0.8, 1.4, { label: 'Read messages' });
+    this.L('quarters', 0xffcf9a, 3.0, 6, QX - 3.2, 2.4, -1.2);
+    this.L('quarters', 0xffe2c0, 2.4, 5, QX - 0.5, 2.5, -1.0);
+    this.L('quarters', 0xffd8b0, 2.0, 5, QX + 2.2, 2.5, 1.6);
+    this.L('quarters', 0x8fc8ff, 0.5, 3, QX + 0.4, 1.2, -0.3);
+    this.shell('quarters', QX - 5.6, QX + 4.7, -0.6, 3.6, -4.1, 3.4);
+
+    // =========================================================== OBSERVATION LOUNGE (D2): a wall of windows
+    const LX = ISL.lounge.x;
+    const Lg = this.island('lounge'); this._cur = Lg;
+    this.kit('r_lounge', LX - 12, 0, 0, 0, 1, { parent: Lg, env: 0.5 });
+    // window wall: the port side bays (model x≈8.5). One plane behind the bays, one over the curve into the ceiling
+    {
+      const x = LX - 12 + 8.42;
+      const wall = new THREE.PlaneGeometry(11.6, 3.4); wall.rotateY(PI / 2); wall.translate(x, 1.7, -6.8);
+      this.addWindow('lounge', wall, new THREE.Vector3(-1, 0, 0));
+      const top = new THREE.PlaneGeometry(1.6, 11.6); top.rotateX(-PI / 2); top.translate(x + 0.8, 3.35, -6.8);
+      this.addWindow('lounge', top, new THREE.Vector3(0, 1, 0));
     }
+    A.loungeView = { from: new THREE.Vector3(LX - 12 + 13.5, 2.2, -11.5), to: new THREE.Vector3(LX - 12 + 13.0, 2.0, -9.5), look: new THREE.Vector3(LX - 12 + 8.6, 1.6, -5.5) };
+    this.lift('lounge', new THREE.Vector3(LX - 12 + 13.2, 0, -2.4), PI / 2, new THREE.Vector3(LX - 12 + 14.1, 1.1, -2.4), 1.2, 'Door');
+    this.L('lounge', 0xfff0dc, 1.6, 7, LX - 12 + 11.5, 2.9, -4.0);
+    this.L('lounge', 0xfff0dc, 1.6, 7, LX - 12 + 11.5, 2.9, -9.5);
+    this.L('lounge', 0x9fc8ff, 0.6, 4, LX - 12 + 9.4, 1.0, -6.8);
+    this.shell('lounge', LX - 12 + 7.4, LX - 12 + 16.4, -0.6, 4.4, -14.2, 0.6);
+
+    // =========================================================== MAIN CONCOURSE (D4): 80 m cargo hall
+    const HX = ISL.hall.x;
+    const H = this.island('hall'); this._cur = H;
+    // model x runs aft along ship z; model z (-17.4 .. 0.2) runs across
+    this.kit('r_hall', HX - 8.6, 0.1, 0, -PI / 2, 1, { parent: H, env: 0.4 });
+    // end walls, cut from a length of the hall's own side wall
+    // the hall runs x 192.7..208.5 (centre HC); its fore end is at z -25.5, and it is closed off aft at z 50
+    const HC = HX + 0.6, FZ = -25.5, AZ = 50;
+    // end walls, cut from a length of the hall's own side wall (its inner face is at local z -0.6)
+    this.kit('r_hallcap', HC + 19.6, 0.1, FZ - 0.6, PI, 1, { parent: H, env: 0.4 });
+    this.kit('r_hallcap', HC - 19.6, 0.1, AZ + 0.6, 0, 1, { parent: H, env: 0.4 });
+    // lifts: main lift forward, engineering service lift aft
+    this.kit('r_door', HC, 0.1, FZ + 0.25, -PI / 2, 2.5, { parent: H, env: 0.6 });
+    this.sign(H, 'MAIN LIFT', HC, 3.25, FZ + 0.32, 0, 2.2);
+    this.lift('hall', new THREE.Vector3(HC, 0, FZ + 2.2), PI, new THREE.Vector3(HC, 1.2, FZ + 0.6), 1.8, 'Main lift');
+    // aft, the hall narrows behind a slanted bulkhead: the service lift sits in the port corner
+    const AX = 196.6;
+    this.kit('r_door', AX, 0.1, AZ - 0.25, PI / 2, 2.5, { parent: H, env: 0.6 });
+    this.sign(H, 'SERVICE LIFT  ·  ENGINEERING', AX, 3.25, AZ - 0.32, PI, 3.6);
+    this.lift('hallAft', new THREE.Vector3(AX, 0, AZ - 2.2), 0, new THREE.Vector3(AX, 1.2, AZ - 0.6), 1.8, 'Service lift');
+    // sealed doors: the rest of the ship, for later
+    const doors = [['MED BAY', -1, -9], ['HYDROPONICS', 1, -9], ['CREW MESS', -1, 12.5], ['ARMORY', 1, 12.5], ['HANGAR', 1, 3.8], ['CARGO 2', -1, 42]];
+    for (const [name, side, z] of doors) {
+      const x = side < 0 ? 192.55 : 208.65;
+      this.kit('r_doorwall', x, 0.1, z, side < 0 ? PI / 2 : -PI / 2, 1, { parent: H, env: 0.5 });
+      this.sign(H, name, x - side * 0.14, 2.75, z, side < 0 ? PI / 2 : -PI / 2, 1.6);
+      this.interact('sealed:' + name, x - side * 0.4, 1.2, z, 0.5, 2.0, 1.6, { label: name + ' · sealed' });
+    }
+    for (let z = -20; z <= 46; z += 8) this.L('hall', 0xd8e6f2, 48, 26, HC, 4.6, z);
+    { // the corridor model is open to the sky: a plated ceiling with cross-beams and light troughs closes it
+      const CW = 26, CL = 77, cz = (FZ + AZ) / 2, CY = 5.92;
+      const ceil = new THREE.Mesh(new THREE.PlaneGeometry(CW, CL), pbr('MetalPlates001', { repeat: [CW / 3, CL / 3], color: 0x8a9097, roughness: 0.85, envMap: this.envMap, envMapIntensity: 0.4 }));
+      ceil.rotation.x = PI / 2; ceil.position.set(HC, CY, cz); ceil.receiveShadow = true; H.add(ceil);
+      ceil.material.userData.env0 = 0.4; this.kitMats.push(ceil.material);
+      const beamMat = pbr('PaintedMetal012', { repeat: [6, 0.2], color: 0x5b6168, roughness: 0.7, envMap: this.envMap, envMapIntensity: 0.4 });
+      beamMat.userData.env0 = 0.4; this.kitMats.push(beamMat);
+      const glow = new THREE.MeshStandardMaterial({ color: 0x0c0e10, emissive: 0xdfeaf5, emissiveIntensity: 2.4, roughness: 0.4 });
+      glow.userData.glow = 2.4; glow.userData.emergOff = true; (this.glowMats ||= []).push(glow);
+      const beamG = new THREE.BoxGeometry(CW - 1, 0.42, 0.55), trough = new THREE.BoxGeometry(0.5, 0.06, 5.2);
+      for (let z = FZ + 1.5; z <= AZ - 1; z += 4) { const b = new THREE.Mesh(beamG, beamMat); b.position.set(HC, CY - 0.21, z); b.castShadow = false; H.add(b); }
+      for (let z = -20; z <= 46; z += 8) for (const dx of [-3.2, 3.2]) { const t = new THREE.Mesh(trough, glow); t.position.set(HC + dx, CY - 0.05, z); H.add(t); }
+    }
+    for (let z = -16; z <= 46; z += 22) { this.L('hall', 0x6fd0ff, 4, 9, 193.8, 1.4, z); this.L('hall', 0xffb070, 3.5, 9, 207.4, 1.4, z + 11); }
+    this.beacon(H, HC, 5.0, -10); this.beacon(H, HC, 5.0, 30);
+    this.shell('hall', HX - 11.5, HX + 12.5, -0.8, 6.8, -28.5, 52.5);
+    this._cur = null;
+    A.hallEntry = new THREE.Vector3(HX + 0.6, 0, -22.0);
+  }
+
+  // ---------------------------------------------------------------- deck helpers
+  beacon(parent, x, y, z) {
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.12, 12), this.M.stripRed); b.position.set(x, y, z); b.userData.noShadow = true; parent.add(b);
+    this.beacons.push({ b, target: new THREE.Vector3(x + 1, y - 0.5, z), intensity: 0, deck: parent.name.slice(5) });
+  }
+  sign(parent, text, x, y, z, ry, w) {
+    const m = labelPlane(text, w, '#dfe9ef', 'rgba(8,12,16,0.82)', 1024, 96);
+    m.position.set(x, y, z); m.rotation.y = ry; parent.add(m);
+    m.material.color.setScalar(1.6); this.signs = this.signs || []; this.signs.push(m);
+    return m;
+  }
+  // a lift / door that moves you to another deck
+  lift(key, stand, yaw, at, w, label) {
+    const it = this.interact('lift:' + key, at.x, at.y, at.z, w, 2.2, w, { label });
+    this.lifts.push({ key, deck: this.deckAt(stand.x), stand, yaw, it });
+  }
+  // dark hull box around a deck, drawn wherever no window lets the view out
+  shell(deck, x0, x1, y0, y1, z0, z1) {
+    const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0); g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
+    const m = new THREE.Mesh(g, this.M.shell); m.renderOrder = 11; m.userData.noShadow = true; m.frustumCulled = false;
+    this.decks[deck].group.add(m); this.decks[deck].shell = m;
+    this.decks[deck].bounds = new THREE.Box3(new THREE.Vector3(x0, y0, z0), new THREE.Vector3(x1, y1, z1));
+  }
+  // a window: geometry in ship space, outward normal. Glass + stencil (lets the view out through the shell) + shutter
+  addWindow(deck, geo, out, opts = {}) {
+    const D = this.decks[deck];
+    geo.computeBoundingBox();
+    const glass = new THREE.Mesh(geo, this.M.glass); glass.renderOrder = 12; glass.userData.noShadow = true;
+    const sten = new THREE.Mesh(geo, this.M.stencil); sten.renderOrder = 10; sten.userData.noShadow = true;
+    // the shutter sits just outside the glass and overlaps the frame a little, so no sliver of sky shows at an angle
+    // flat panes get one solid plate a little larger than the opening (a clone of the glass would carry its triangle seams);
+    // the frame hides the overlap from inside
+    const bb = geo.boundingBox, c0 = bb.getCenter(new THREE.Vector3()), sz = bb.getSize(new THREE.Vector3()), mg = opts.margin ?? 0.25;
+    let sg;
+    const thin = sz.x < sz.y && sz.x < sz.z ? 'x' : sz.y < sz.z ? 'y' : 'z';   // the pane's own plane, whichever way it faces out
+    if (thin === 'z') sg = new THREE.PlaneGeometry(sz.x + mg * 2, sz.y + mg * 2);
+    else if (thin === 'x') { sg = new THREE.PlaneGeometry(sz.z + mg * 2, sz.y + mg * 2); sg.rotateY(Math.PI / 2); }
+    else { sg = new THREE.PlaneGeometry(sz.x + mg * 2, sz.z + mg * 2); sg.rotateX(-Math.PI / 2); }
+    sg.translate(c0.x + out.x * 0.08, c0.y + out.y * 0.08, c0.z + out.z * 0.08);
+    { // plates are laid out in metres across the window, whatever the source UVs were
+      const P = sg.attributes.position, uv = new Float32Array(P.count * 2), ax = thin === 'x', ay = thin === 'y';
+      for (let i = 0; i < P.count; i++) { uv[i * 2] = ax ? P.getZ(i) : P.getX(i); uv[i * 2 + 1] = ay ? P.getZ(i) : P.getY(i); }
+      sg.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); sg.computeBoundingBox();
+    }
+    const shutter = new THREE.Mesh(sg, this.shutterMat(sg)); shutter.renderOrder = 9; shutter.castShadow = true; shutter.receiveShadow = false; shutter.userData.noShadow = true;
+    D.group.add(glass, sten, shutter);
+    const w = { deck, glass, sten, shutter, open: 0, target: 0, out: out.clone(), center: geo.boundingBox.getCenter(new THREE.Vector3()) };
+    D.windows.push(w); D.hasSun = true; this.windows.push(w);
+    return w;
+  }
+  // windows that come with a model (material named WINDOW_GLASS by the packing step)
+  _kitWindows(deck, g, parts, out) {
+    g.updateMatrixWorld(true);
+    const D = this.decks[deck];
+    for (const m of [...g.children]) {
+      if (m.material?.name !== 'WINDOW_GLASS') continue;
+      const geo = m.geometry.clone().applyMatrix4(new THREE.Matrix4().copy(D.group.matrixWorld).invert().multiply(m.matrixWorld));
+      g.remove(m);
+      for (const piece of glassPieces(geo)) this.addWindow(deck, piece, out);   // model glass can be in several panes: a shutter for each
+    }
+  }
+  // armoured shutter: heavy plates that roll up out of the frame as `open` goes 0 → 1
+  shutterMat(geo) {
+    const bb = geo.boundingBox || (geo.computeBoundingBox(), geo.boundingBox);
+    const vertical = (bb.max.y - bb.min.y) > 0.3;
+    const mat = pbr('MetalPlates004', { color: 0x6d7378, repeat: 0.55, roughness: 0.7, metalness: 0.75, envMap: this.envMap, envMapIntensity: 0.5 });
+    mat.side = THREE.DoubleSide;
+    const u = { uOpen: { value: 0 }, uY0: { value: vertical ? bb.min.y : bb.min.x }, uY1: { value: vertical ? bb.max.y : bb.max.x }, uAxis: { value: vertical ? 1 : 0 } };
+    mat.userData.u = u;
+    mat.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, u);
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vSP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvSP = position;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vSP; uniform float uOpen, uY0, uY1, uAxis;')
+        .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>
+          float sy = mix(vSP.x, vSP.y, uAxis);
+          float edge = mix(uY0, uY1 + 0.02, uOpen);
+          if (sy < edge) discard;`)
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+          float lip = smoothstep(0.06, 0.0, sy - edge) * step(0.001, uOpen) * step(uOpen, 0.999);
+          totalEmissiveRadiance += vec3(1.6, 0.9, 0.3) * lip;
+          float seam = smoothstep(0.012, 0.0, abs(fract((sy - edge) / 0.42) - 0.5) - 0.48);
+          diffuseColor.rgb *= 1.0 - 0.55 * seam;`);
+    };
+    mat.customProgramCacheKey = () => 'shutter';
+    return mat;
+  }
+  setShutters(deckOrAll, open, instant = false) {
+    for (const w of this.windows) if (deckOrAll === 'all' || w.deck === deckOrAll) { w.target = open ? 1 : 0; if (instant) w.open = w.target; }
+  }
+  // which deck a ship-space x belongs to
+  deckAt(x) { let best = 'eng', bd = 1e9; for (const id in ISL) { const d = Math.abs(x - ISL[id].x); if (d < bd) { bd = d; best = id; } } return best; }
+  setDeck(id) {
+    this.active = id;
+    for (const k in this.decks) this.decks[k].group.visible = k === id;
+    this.visChanged = true;
+  }
+  // nav grid: baked floor heights (see tools); null = cannot stand
+  floorAt(x, z) {
+    const n = this.nav && this.nav[this.deckAt(x)]; if (!n) return 0;
+    const i = Math.floor((x - n.x0) / n.res), j = Math.floor((z - n.z0) / n.res);
+    if (i < 0 || j < 0 || i >= n.nx || j >= n.nz) return null;
+    const h = n.h[j * n.nx + i]; return h === -32768 ? null : h / 1000;
+  }
+  canStand(x, z, y) {
+    if (!this.nav) return true;
+    const h = this.floorAt(x, z); if (h === null) return false;
+    return y == null || Math.abs(h - y) < 0.36;
+  }
+  async loadNav() {
+    try {
+      const mod = await import('../assets/bin/nav.js');
+      const bin = Uint8Array.from(atob(mod.default), c => c.charCodeAt(0));
+      const dv = new DataView(bin.buffer); let o = 0; const nav = {};
+      const count = dv.getUint8(o); o += 1;
+      for (let k = 0; k < count; k++) {
+        const len = dv.getUint8(o); o += 1; const id = new TextDecoder().decode(bin.slice(o, o + len)); o += len;
+        const x0 = dv.getFloat32(o, true), z0 = dv.getFloat32(o + 4, true), res = dv.getFloat32(o + 8, true), nx = dv.getUint32(o + 12, true), nz = dv.getUint32(o + 16, true); o += 20;
+        const h = new Int16Array(bin.buffer.slice(o, o + nx * nz * 2)); o += nx * nz * 2;
+        nav[id] = { x0, z0, res, nx, nz, h };
+      }
+      this.nav = nav;
+    } catch (e) { console.warn('nav', e); }
   }
 
   // ---------------------------------------------------------------- exterior (for cinematics)
   _exterior() {
     const E = this.exterior;
-    const hullTex = panelTexture(1024, '#d8d6d0', '#8c8a86', 10, true);
-    hullTex.wrapS = hullTex.wrapT = THREE.RepeatWrapping; hullTex.repeat.set(3, 3);
-    const hull = pbr('MetalPlates001', { color: 0xdedcd6, repeat: 0.3, roughness: 0.85, metalness: 0.45, envMap: this.envMap, envMapIntensity: 0.35 });
-    const dark = pbr('MetalPlates004', { color: 0x70767c, repeat: 0.4, roughness: 0.9, envMap: this.envMap, envMapIntensity: 0.3 });
-    const accent = new THREE.MeshStandardMaterial({ color: 0xc85a24, metalness: 0.3, roughness: 0.5 });
-    const gold = new THREE.MeshStandardMaterial({ color: 0xd4a34e, metalness: 1, roughness: 0.28 });
-    this.extMats = { hull, dark, accent, gold };
-    // octagonal hull profile
-    const prof = (w, h, c) => { const s = new THREE.Shape(); const W = w / 2, Hh = h / 2;
-      s.moveTo(-W + c, -Hh); s.lineTo(W - c, -Hh); s.lineTo(W, -Hh + c); s.lineTo(W, Hh - c); s.lineTo(W - c, Hh); s.lineTo(-W + c, Hh); s.lineTo(-W, Hh - c); s.lineTo(-W, -Hh + c); s.closePath(); return s; };
-    const extr = (shape, depth) => { const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: true, bevelThickness: 0.3, bevelSize: 0.3, bevelSegments: 2 }); return g; };
-    const main = new THREE.Mesh(extr(prof(12.6, 6.4, 2.0), 18), hull); main.position.set(0, 2.0, -14.2); E.add(main);
-    const engS = new THREE.Mesh(extr(prof(13.4, 6.8, 2.2), 12.6), hull); engS.position.set(0, 2.2, 5.6); E.add(engS);
-    const neck = new THREE.Mesh(extr(prof(9, 4.8, 1.4), 2.2), dark); neck.position.set(0, 2.1, 3.6); E.add(neck);
-    // nose
-    const nose = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 7.0, 5.0, 8, 1), hull); nose.rotation.x = -Math.PI / 2; nose.rotation.y = Math.PI / 8; nose.scale.set(0.98, 1, 0.52); nose.position.set(0, 2.0, -16.6); E.add(nose);
-    const noseCap = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 3.2, 1.6, 8, 1), dark); noseCap.rotation.x = -Math.PI / 2; noseCap.rotation.y = Math.PI / 8; noseCap.scale.set(1, 1, 0.52); noseCap.position.set(0, 2.0, -19.9); E.add(noseCap);
-    // cockpit glow (bridge window seen from outside)
-    const winMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(1.6, 1.25, 0.9) });
-    const win = new THREE.Mesh(new THREE.PlaneGeometry(6.6, 1.3), winMat); win.position.set(0, 2.2, -14.45); win.rotation.y = Math.PI; E.add(win);
-    for (const s of [-1, 1]) { const w = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 0.9), winMat); w.position.set(s * 6.62, 1.9, -11.7); w.rotation.y = s * Math.PI / 2; E.add(w); }
-    const skyWin = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 2.6), winMat); skyWin.rotation.x = -Math.PI / 2; skyWin.position.set(0, 5.52, -12.1); E.add(skyWin);
-    for (let i = 0; i < 3; i++) { const p = new THREE.Mesh(new THREE.CircleGeometry(0.3, 16), winMat); p.position.set(-6.62, 1.6, -2.5 + i * 1.6); p.rotation.y = -Math.PI / 2; E.add(p); }
-    // accent stripe + name
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(12.9, 0.35, 0.1), accent); stripe.position.set(0, 0.6, -14.3); E.add(stripe);
-    for (const s of [-1, 1]) {
-      const st = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.35, 18), accent); st.position.set(s * 6.62, 0.55, -5.2); E.add(st);
-      const nm = labelPlane('WREN   SV-41', 6, '#2b2b2b', 'rgba(0,0,0,0)', 512, 64); nm.position.set(s * 6.66, 3.2, -6); nm.rotation.y = s * Math.PI / 2; E.add(nm);
-    }
-    // dorsal spine, antennas, dish
-    const spine = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.8, 22), dark); spine.position.set(0, 5.6, 2); E.add(spine);
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 4, 6), dark); mast.position.set(1.5, 7.4, -6); E.add(mast);
-    const dishG = new THREE.Group(); dishG.position.set(-2.2, 6.6, 8); E.add(dishG);
-    const dish = new THREE.Mesh(new THREE.SphereGeometry(1.8, 32, 12, 0, Math.PI * 2, 0, 0.75), gold); dish.rotation.x = -0.9; dishG.add(dish);
-    const dpost = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 1.2, 8), dark); dpost.position.y = -0.6; dishG.add(dpost);
-    this.dish = dishG;
-    // radiator wings (deployable)
-    this.radWings = [];
-    const radMat = new THREE.MeshStandardMaterial({ color: 0x3a3634, metalness: 0.5, roughness: 0.6, emissive: new THREE.Color(1, 0.3, 0.08), emissiveIntensity: 0 });
-    this.radMat = radMat;
-    const ribTex = radiatorTexture(); radMat.map = ribTex; radMat.emissiveMap = ribTex;
-    for (const s of [-1, 1]) for (const yo of [0.2, 4.4]) {
-      const pivot = new THREE.Group(); pivot.position.set(s * 6.9, yo, 12); E.add(pivot);
-      const panel = new THREE.Mesh(new THREE.BoxGeometry(16, 0.18, 10), radMat); panel.position.x = s * 8.2; pivot.add(panel);
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.4, 0.4), dark); arm.position.x = s * 0.3; pivot.add(arm);
-      pivot.userData.side = s; this.radWings.push(pivot);
-    }
-    // truss & shield
-    const trussMat = dark;
-    for (const [x, y] of [[-2.6, 0.2], [2.6, 0.2], [-2.6, 4.2], [2.6, 4.2]]) { const l = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.35, 10), trussMat); l.position.set(x, y, 23.4); E.add(l); }
-    for (let z = 19.2; z < 28; z += 2.2) {
-      for (const [a, b] of [[[-2.6, 0.2], [2.6, 4.2]], [[2.6, 0.2], [-2.6, 4.2]], [[-2.6, 0.2], [2.6, 0.2]], [[-2.6, 4.2], [2.6, 4.2]]]) {
-        const p0 = new THREE.Vector3(a[0], a[1], z), p1 = new THREE.Vector3(b[0], b[1], z + 1.1);
-        const m = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, p0.distanceTo(p1)), trussMat); m.position.copy(p0).add(p1).multiplyScalar(0.5); m.lookAt(p1); E.add(m);
+    // the Wren from outside: a 300 m deep-space hull ("D.S.S. Harbinger" by comrade1280, CC BY), nose to -z
+    const HZ = 19.2;   // model x → ship -z, centred on the ship origin
+    const hull = new THREE.Group(); hull.rotation.y = Math.PI / 2; hull.position.set(0, 0, HZ); E.add(hull);
+    this.hullModel = hull;
+    mergedModel('x_hull').then(parts => {
+      for (const { geo, mat } of parts) {
+        mat.envMap = this.envMap; mat.envMapIntensity = 0.5;
+        if (mat.metalness > 0.7) mat.metalness = 0.6;   // the source is spec-gloss: full metal reads as black plating in starlight
+        if (mat.map) mat.map.anisotropy = 8;
+        if (mat.name === 'nameDecal') continue;
+        if (mat.name === 'windows') { mat.emissive = new THREE.Color(1.0, 0.82, 0.58); mat.emissiveIntensity = 1.6; }
+        const lamp = { whiteLight: [3, 3, 3], redLight: [4, 0.1, 0.05], greenLight: [0.1, 4, 0.6] }[mat.name];
+        if (lamp) { mat.emissive = new THREE.Color(...lamp); mat.emissiveIntensity = 1; }
+        if (mat.name === 'MainEngineGlow') { mat.emissive = new THREE.Color(1, 1, 1); this.engineGlow = mat; }
+        if (mat.name === 'RevEngineGlow') continue;
+        const m = new THREE.Mesh(geo, mat); m.frustumCulled = false; hull.add(m);
       }
-    }
-    const shield = new THREE.Mesh(new THREE.CylinderGeometry(4.8, 4.8, 1.2, 32), gold); shield.rotation.x = Math.PI / 2; shield.position.set(0, 2.2, 19.0); E.add(shield);
-    const tank = new THREE.Mesh(new THREE.SphereGeometry(1.8, 24, 16), hull); tank.position.set(0, 2.2, 23.4); tank.scale.z = 1.6; E.add(tank);
-    // engine
-    const bellPts = []; for (let i = 0; i <= 12; i++) { const t = i / 12; bellPts.push(new THREE.Vector2(1.4 + Math.pow(t, 1.6) * 3.4, t * 7)); }
-    const bell = new THREE.Mesh(new THREE.LatheGeometry(bellPts, 48), new THREE.MeshStandardMaterial({ color: 0x4a4440, metalness: 0.9, roughness: 0.35, side: THREE.DoubleSide })); bell.rotation.x = Math.PI / 2; bell.position.set(0, 2.2, 28.3); E.add(bell);
-    const throat = new THREE.Mesh(new THREE.CircleGeometry(1.4, 32), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.6, 0.8, 2.0) })); throat.position.set(0, 2.2, 28.4); E.add(throat); this.throat = throat;
+    }).catch(e => console.warn('hull', e));
+    // radiators are folded into the hull on this ship: kept as data only
+    this.radWings = [];
+    this.radMat = new THREE.MeshStandardMaterial({ emissiveIntensity: 0 });
+    // main engines: five nozzles across the stern
     const plumeMat = new THREE.ShaderMaterial({
       uniforms: { uTime: { value: 0 }, uThr: { value: 0 } },
       vertexShader: LOGV_PARS + `varying vec2 vUv; varying vec3 vP; void main(){ vUv=uv; vP=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); ${LOGV} }`,
@@ -466,69 +649,30 @@ export class Ship {
           gl_FragColor=vec4(c,1.0); }`,
       transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
     });
-    const plume = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 1.5, 60, 32, 20, true), plumeMat); plume.rotation.x = Math.PI / 2; plume.position.set(0, 2.2, 35 + 30); E.add(plume);
-    this.plume = plume; this.plumeMat = plumeMat;
-    this.engineLight = new THREE.PointLight(0x8fb0ff, 0, 120, 2); this.engineLight.position.set(0, 2.2, 38); E.add(this.engineLight);
+    this.plumeMat = plumeMat; this.plumes = [];
+    const plumeGeo = new THREE.CylinderGeometry(4.2, 1.5, 60, 32, 20, true);
+    for (const [mx, my, mz] of [[-127.4, 9.8, 0.75], [-122.1, 11.4, -21.7], [-117.9, 13.5, -45.4], [-122.1, 8.2, 23.15], [-117.9, 7.0, 46.9]]) {
+      const pl = new THREE.Mesh(plumeGeo, plumeMat); pl.rotation.x = Math.PI / 2; pl.frustumCulled = false;
+      pl.userData.z0 = -mx + HZ + 1; pl.position.set(mz, my, pl.userData.z0); E.add(pl); this.plumes.push(pl);
+    }
+    this.plume = this.plumes[0];
+    this.engineLight = new THREE.PointLight(0x8fb0ff, 0, 600, 2); this.engineLight.position.set(0, 10, 170); E.add(this.engineLight);
+    this.throat = { material: { color: new THREE.Color() } };
     // RCS quads
     this.rcs = [];
-    for (const [x, y, z] of [[-6.6, 4.8, -13], [6.6, 4.8, -13], [-6.6, -0.6, -13], [6.6, -0.6, -13], [-6.8, 5, 17], [6.8, 5, 17], [-6.8, -0.6, 17], [6.8, -0.6, 17]]) {
-      const q = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.6, 0.6), dark); q.position.set(x, y, z); E.add(q);
-      const puff = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false })); puff.position.set(x, y, z); E.add(puff);
-      this.rcs.push({ puff, life: 0, dir: new THREE.Vector3(Math.sign(x), Math.sign(y - 2), 0) });
-    }
-    // greebles: small plates, vents and boxes on the hull
-    {
-      // side pods along the engineering section
-      for (const sx of [-1, 1]) {
-        const pod = new THREE.Mesh(new THREE.CapsuleGeometry(1.1, 9, 6, 16), hull); pod.rotation.x = Math.PI / 2; pod.position.set(sx * 7.6, 0.4, 3); E.add(pod);
-        const band = new THREE.Mesh(new THREE.CylinderGeometry(1.16, 1.16, 0.4, 16), accent); band.rotation.x = Math.PI / 2; band.position.set(sx * 7.6, 0.4, -1.2); E.add(band);
-      }
-      // ventral keel
-      const keel = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.0, 26), dark); keel.position.set(0, -1.7, 2); E.add(keel);
-      // dorsal sensor blister
-      const bl = new THREE.Mesh(new THREE.SphereGeometry(1.2, 20, 12, 0, Math.PI * 2, 0, Math.PI / 2), gold); bl.position.set(-1.8, 5.5, -2); E.add(bl);
+    for (const [x, y, z] of [[-60, 30, -110], [60, 30, -110], [-60, -30, -110], [60, -30, -110], [-66, 30, 90], [66, 30, 90], [-66, -30, 90], [66, -30, 90]]) {
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(5, 12, 8), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0, depthWrite: false })); puff.position.set(x, y, z); E.add(puff);
+      this.rcs.push({ puff, life: 0, dir: new THREE.Vector3(Math.sign(x), Math.sign(y), 0) });
     }
     // nav lights
     this.extLights = [];
-    const nl = (c, x, y, z, mode) => { const m = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), new THREE.MeshBasicMaterial({ color: c.clone() })); m.position.set(x, y, z); E.add(m); this.extLights.push({ m, c, mode }); };
-    nl(new THREE.Color(9, 0.4, 0.3), -6.95, 2.2, -10, 0); nl(new THREE.Color(0.3, 9, 1), 6.95, 2.2, -10, 0);
-    nl(new THREE.Color(12, 12, 12), 0, 6.1, 12, 1); nl(new THREE.Color(12, 12, 12), 0, -1.3, -6, 1);
-    this._greebles(E, [main, engS, neck, plume, ...this.rcs.map(r => r.puff)]);
-    // floodlights on hull
+    const nl = (c, x, y, z, mode) => { const m = new THREE.Mesh(new THREE.SphereGeometry(1.0, 10, 8), new THREE.MeshBasicMaterial({ color: c.clone() })); m.position.set(x, y, z); E.add(m); this.extLights.push({ m, c, mode }); };
+    nl(new THREE.Color(9, 0.4, 0.3), -31.6, 7.5, -60, 0); nl(new THREE.Color(0.3, 9, 1), 31.5, 7.5, -60, 0);   // on the hull's flanks
+    nl(new THREE.Color(12, 12, 12), 0, 27.2, -20, 1); nl(new THREE.Color(12, 12, 12), 0, -33.2, -40, 1);
     E.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; } });
     E.visible = false;
   }
 
-  // small plates and vents on the hull's flat faces: seeded (same ship every load), seated flush on the
-  // surface, and never touching windows, lettering, lights, other fittings or each other
-  _greebles(E, ignore) {
-    let seed = 41; const rnd = (a, b) => { seed = (seed * 16807) % 2147483647; return a + (seed / 2147483647) * (b - a); };
-    E.updateMatrixWorld(true);
-    const skip = new Set(ignore);
-    const blockers = [];
-    E.traverse(o => { if (o.isMesh && !skip.has(o)) blockers.push(new THREE.Box3().setFromObject(o).expandByScalar(0.08)); });
-    // the station's docking collar lands on the spine at z≈2
-    blockers.push(new THREE.Box3(new THREE.Vector3(-2.8, 5, -0.8), new THREE.Vector3(2.8, 9, 4.8)));
-    const placed = [], m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), p = new THREE.Vector3(), b = new THREE.Box3();
-    for (let tries = 0; tries < 4000 && placed.length < 140; tries++) {
-      const face = rnd(0, 1), fore = rnd(0, 1) < 0.55;
-      const z0 = fore ? -12.6 : 5.9, z1 = fore ? 3.5 : 18.0;   // flat runs of the main hull and engineering section
-      const top = fore ? 5.5 : 5.9, side = fore ? 6.6 : 7.0, half = fore ? 4.2 : 4.4, yLo = fore ? 0.95 : 1.15, yHi = fore ? 3.05 : 3.25;
-      if (face < 0.75 && face >= 0.45) sc.set(rnd(0.1, 0.25), rnd(0.3, 0.9), rnd(0.4, 2.4)); else sc.set(rnd(0.3, 1.6), rnd(0.08, 0.25), rnd(0.4, 2.6));
-      const z = rnd(z0 + sc.z / 2, z1 - sc.z / 2);
-      if (face < 0.45) p.set(rnd(-half + sc.x / 2, half - sc.x / 2), top + sc.y / 2 - 0.02, z);
-      else if (face < 0.75) p.set((rnd(0, 1) < 0.5 ? -1 : 1) * (side + sc.x / 2 - 0.02), rnd(yLo + sc.y / 2, yHi - sc.y / 2), z);
-      else p.set(rnd(-half + sc.x / 2, half - sc.x / 2), -1.5 - sc.y / 2 + 0.02, z);
-      if (z1 - z0 < sc.z || yHi - yLo < sc.y) continue;
-      b.setFromCenterAndSize(p, sc);
-      if (blockers.some(k => k.intersectsBox(b)) || placed.some(k => k.intersectsBox(b))) continue;
-      placed.push(b.clone().expandByScalar(0.12));
-      m.compose(p, q, sc); placed.m = placed.m || []; placed.m.push(m.clone());
-    }
-    const gm = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), pbr('PaintedMetal012', { color: 0x9c9a96, repeat: 0.5, roughness: 0.9, metalness: 0.4, envMap: this.envMap, envMapIntensity: 0.4 }), placed.length);
-    (placed.m || []).forEach((mm, i) => gm.setMatrixAt(i, mm));
-    E.add(gm);
-  }
   puffRCS(idx) { const r = this.rcs[idx % this.rcs.length]; r.life = 1; }
 
   // ---------------------------------------------------------------- per frame
@@ -542,6 +686,17 @@ export class Ship {
       d.open += ((near ? 1 : 0) - d.open) * Math.min(1, dt * 5);
       d.obj.position.x = d.x0 + d.open * d.travel;
       if (this.onDoor && !this._doorHush && ((prev < 0.05 && d.open >= 0.05) || (prev > 0.95 && d.open <= 0.95))) { this.onDoor(d); this._doorHush = true; setTimeout(() => this._doorHush = false, 300); }
+    }
+    // window shutters
+    for (const w of this.windows) {
+      w.sten.visible = w.open > 0.002;   // a shut window doesn't cut the hull shell: no sliver of sky can get past its edges
+      if (w.open === w.target) continue;
+      const sp = w.speed || 0.1;
+      w.open = w.target > w.open ? Math.min(w.target, w.open + dt * sp) : Math.max(w.target, w.open - dt * sp * 2);
+      const e = w.open * w.open * (3 - 2 * w.open);
+      w.shutter.material.userData.u.uOpen.value = e;
+      w.shutter.visible = w.open < 0.999;
+      this.visChanged = true;
     }
     // reactor
     const p = sys.reactorMW / 110;
@@ -577,11 +732,13 @@ export class Ship {
     const thr = sys.throttleAct;
     this.plumeMat.uniforms.uTime.value = t;
     this.plumeMat.uniforms.uThr.value = thr;
-    this.plume.visible = thr > 0.01;
-    this.plume.scale.set(0.7 + thr * 0.4, 0.4 + thr * 0.8, 0.7 + thr * 0.4);
-    this.plume.position.z = 35 + 30 * (0.4 + thr * 0.8);
-    this.engineLight.intensity = thr * 3000;
-    this.throat.material.color.setRGB(0.4 + thr * 2, 0.6 + thr * 2.5, 1.2 + thr * 5);
+    for (const pl of this.plumes) {
+      pl.visible = thr > 0.01;
+      pl.scale.set(0.8 + thr * 0.5, 0.5 + thr * 1.4, 0.8 + thr * 0.5);
+      pl.position.z = pl.userData.z0 + 30 * (0.5 + thr * 1.4);
+    }
+    this.engineLight.intensity = thr * 60000;
+    if (this.engineGlow) { this.engineGlow.emissive.setRGB(0.3 + thr * 1.2, 0.45 + thr * 1.6, 0.9 + thr * 3); this.engineGlow.emissiveIntensity = 1 + thr * 2; this.engineGlow.color.setRGB(0.2, 0.25, 0.4); }
     // RCS puffs
     for (const r of this.rcs) {
       if (r.life > 0) { r.life -= dt * 2.2; r.puff.material.opacity = Math.max(0, r.life) * 0.5; r.puff.scale.setScalar(0.5 + (1 - r.life) * 3); }
@@ -592,24 +749,50 @@ export class Ship {
     this._lighting(dt, sys);
   }
 
+  // 'emergency': the ship is on its last reserves, nearly dark; 'main': the reactor is up and the lights come on deck by deck
+  setPower(mode) {
+    if (mode === this.power) return;
+    this.power = mode;
+    if (mode === 'main') { this.powerT = 0; for (const v of this.vlights) v.userData.delay = 0.2 + Math.random() * 2.4; }
+  }
+  deckOpen(id = this.active) { let o = 0; for (const w of this.decks[id]?.windows || []) o = Math.max(o, w.open); return o; }
   _lighting(dt, sys) {
     const t = this.time;
+    this.powerT += dt;
+    const emerg = this.power === 'emergency';
     const powered = (sys.genMW > 0.5 || sys.shore || sys.battery > 0.02);
     const brown = sys.brownout;
     const level = this.alarm;
     let k = powered ? 1 : 0.04;
     if (brown) k *= 0.55 + 0.45 * (Math.sin(t * 23) > 0.6 ? 0.4 : 1);
     if (this.flicker > 0) { this.flicker -= dt; k *= Math.random() < 0.5 ? 0.15 : 1; }
+    const ramp = this.powerT < 4;
+    const redC = this._red || (this._red = new THREE.Color(1, 0.25, 0.2)), amber = this._amb || (this._amb = new THREE.Color(1, 0.36, 0.16));
     for (const room in this.lights) for (const l of this.lights[room]) {
       if (l === this.reactorLight) continue;
       const base = l.userData.base;
-      l.intensity = base.intensity * k * (level > 1 ? 0.45 : 1);
+      let lk = k;
+      if (emerg) lk *= 0.075;
+      else if (ramp) { const on = Math.max(0, Math.min(1, (this.powerT - (l.userData.delay || 0)) * 3)); lk *= on * (on > 0 && on < 1 && Math.random() < 0.45 ? 0.15 : 1); }
+      l.intensity = base.intensity * lk * (level > 1 ? 0.45 : 1);
       l.color.copy(base.color);
-      if (level > 1) l.color.lerp(new THREE.Color(1, 0.25, 0.2), 0.55);
+      if (emerg) l.color.lerp(amber, 0.8);
+      if (level > 1) l.color.lerp(redC, 0.55);
+    }
+    const gk = emerg ? 0.05 : ramp ? Math.min(1, this.powerT / 2.5) : 1;
+    for (const m of this.glowMats || []) if (!this.reactorGlow.includes(m)) m.emissiveIntensity = m.userData.glow * gk * k * (emerg && m.userData.emergOff ? 0 : 1);
+    // reflections of a lit room would give the dark ship away
+    const ek = (emerg ? 0.12 : 0.12 + 0.88 * gk) * Math.max(0.15, k);
+    if (ek !== this._ek) { this._ek = ek; for (const m of this.kitMats) m.envMapIntensity = m.userData.env0 * ek; }
+    for (const m of this.signs || []) m.material.color.setScalar(emerg ? 0.35 : 1.6 * gk);
+    if (this.fill) {
+      this.fill.intensity = (ISL[this.active]?.fill || 0.1) * k * (emerg ? 0.12 : gk);
+      this.fill.color.set(0xc4d4e2); if (emerg) this.fill.color.lerp(amber, 0.7);
+      this.fill.groundColor.set(ISL[this.active]?.ground ?? 0x1c1f22);
     }
     const sw = this.M.stripWarm, st = this.M.stripTeal;
-    sw.color.copy(sw.userData.base).multiplyScalar(k);
-    st.color.copy(st.userData.base).multiplyScalar(k);
+    sw.color.copy(sw.userData.base).multiplyScalar(k * gk);
+    st.color.copy(st.userData.base).multiplyScalar(k * gk);
     if (level > 1) { sw.color.lerp(new THREE.Color(2.5, 0.2, 0.1), 0.7); }
     // beacons
     const red = level > 0;

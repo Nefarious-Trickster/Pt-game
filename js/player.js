@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { WALK, OBST } from './ship.js';
 
 const EYE = 1.66, RADIUS = 0.28;
 const ease = t => t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
@@ -55,23 +54,22 @@ export class Player {
   }
   async stand(standPos, yaw) {
     this.seat = null; this.mode = 'locked';
-    await this.moveTo(new THREE.Vector3(standPos.x, EYE, standPos.z), yaw ?? this.yaw, 0, 0.8);
-    this.pos.set(standPos.x, 0, standPos.z);
+    const fy = this.floor(standPos.x, standPos.z);
+    await this.moveTo(new THREE.Vector3(standPos.x, fy + EYE, standPos.z), yaw ?? this.yaw, 0, 0.8);
+    this.pos.set(standPos.x, fy, standPos.z);
     this.mode = 'walk';
+  }
+  // floor height under a point (baked nav map); 0 where there is none
+  floor(x, z) { const h = this.ship ? this.ship.floorAt(x, z) : 0; return h ?? 0; }
+  // put the player somewhere, on the floor
+  place(p, yaw, pitch = 0) {
+    this.pos.set(p.x, this.floor(p.x, p.z), p.z); this.yaw = yaw; this.pitch = pitch;
+    this.camera.position.set(p.x, this.pos.y + EYE, p.z);
   }
 
   addShake(a) { this.shake = Math.min(1.2, this.shake + a); }
 
-  canStand(x, z) {
-    let inside = false;
-    for (const [x0, x1, z0, z1] of WALK) if (x >= x0 && x <= x1 && z >= z0 && z <= z1) { inside = true; break; }
-    if (!inside) return false;
-    for (const o of OBST) {
-      if (Array.isArray(o)) { if (x > o[0] - RADIUS && x < o[1] + RADIUS && z > o[2] - RADIUS && z < o[3] + RADIUS) return false; }
-      else { const dx = x - o.c[0], dz = z - o.c[1]; if (dx * dx + dz * dz < (o.r + RADIUS) ** 2) return false; }
-    }
-    return true;
-  }
+  canStand(x, z) { return this.ship ? this.ship.canStand(x, z, this.pos.y) : true; }
 
   update(dt) {
     const cam = this.camera;
@@ -104,6 +102,9 @@ export class Player {
       else if (this.canStand(nx, this.pos.z)) { this.pos.x = nx; this.vel.z *= 0.5; }
       else if (this.canStand(this.pos.x, nz)) { this.pos.z = nz; this.vel.x *= 0.5; }
       else this.vel.multiplyScalar(0.2);
+      // follow the floor: steps and ramps
+      const fy = this.ship ? this.ship.floorAt(this.pos.x, this.pos.z) : 0;
+      if (fy != null) this.pos.y += (fy - this.pos.y) * Math.min(1, dt * 14);
       const sp = Math.hypot(this.vel.x, this.vel.z);
       if (sp > 0.3) {
         const prev = this.stepPhase;
@@ -113,7 +114,7 @@ export class Player {
       this.bob += ((sp > 0.3 ? 1 : 0) - this.bob) * Math.min(1, dt * 6);
       const by = Math.abs(Math.sin(this.stepPhase)) * 0.045 * this.bob - 0.02 * this.bob;
       const bx = Math.cos(this.stepPhase) * 0.02 * this.bob;
-      cam.position.set(this.pos.x + Math.cos(this.yaw) * bx, EYE + by, this.pos.z - Math.sin(this.yaw) * bx);
+      cam.position.set(this.pos.x + Math.cos(this.yaw) * bx, this.pos.y + EYE + by, this.pos.z - Math.sin(this.yaw) * bx);
     } else if (this.mode === 'seat' && this.seat) {
       cam.position.copy(this.seat.eye);
     }

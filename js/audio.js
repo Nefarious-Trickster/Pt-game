@@ -573,6 +573,25 @@ export class AudioEngine {
     const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(gain, t + 0.005); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
     o.connect(g).connect(this.sfx); o.start(t); o.stop(t + 0.2);
   }); }
+  // lift car: a low motor whir that rises and settles
+  lift(dur = 1.6) { this._oneshot((ctx, t) => {
+    const n = this._src(this.brownBuf, false), lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(90, t); lp.frequency.linearRampToValueAtTime(260, t + dur * 0.5); lp.frequency.linearRampToValueAtTime(80, t + dur);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.9, t + 0.3); g.gain.setValueAtTime(0.9, t + dur - 0.4); g.gain.linearRampToValueAtTime(0, t + dur);
+    n.connect(lp).connect(g).connect(this.sfx); n.start(t); n.stop(t + dur + 0.05);
+    const o = ctx.createOscillator(); o.type = 'triangle'; o.frequency.setValueAtTime(110, t); o.frequency.linearRampToValueAtTime(165, t + dur * 0.5); o.frequency.linearRampToValueAtTime(100, t + dur);
+    const og = ctx.createGain(); og.gain.setValueAtTime(0, t); og.gain.linearRampToValueAtTime(0.035, t + 0.3); og.gain.linearRampToValueAtTime(0, t + dur);
+    o.connect(og).connect(this.sfx); o.start(t); o.stop(t + dur + 0.05);
+  }); }
+  // armoured window shutters: a heavy grinding roll with a deep motor under it
+  shutter(dur = 8, gain = 1) { this._oneshot((ctx, t) => {
+    const n = this._src(this.brownBuf, false), bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 180; bp.Q.value = 0.8;
+    const am = ctx.createGain(); am.gain.value = 0.6; const lfo = ctx.createOscillator(); lfo.frequency.value = 9; const lg = ctx.createGain(); lg.gain.value = 0.4; lfo.connect(lg).connect(am.gain);
+    const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.9 * gain, t + 0.6); g.gain.setValueAtTime(0.9 * gain, t + dur - 1); g.gain.linearRampToValueAtTime(0, t + dur);
+    n.connect(bp).connect(am).connect(g); g.connect(this.sfx); g.connect(this.hall); n.start(t); n.stop(t + dur + 0.1); lfo.start(t); lfo.stop(t + dur + 0.1);
+    const o = ctx.createOscillator(); o.type = 'sawtooth'; o.frequency.value = 46; const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 160;
+    const og = ctx.createGain(); og.gain.setValueAtTime(0, t); og.gain.linearRampToValueAtTime(0.12 * gain, t + 0.8); og.gain.setValueAtTime(0.12 * gain, t + dur - 1); og.gain.linearRampToValueAtTime(0, t + dur);
+    o.connect(lp).connect(og).connect(this.sfx); o.start(t); o.stop(t + dur + 0.1);
+  }); setTimeout(() => this.clunk(null, 0.5), 150); setTimeout(() => this.clunk(null, 0.4), dur * 1000 - 200); }
   confirm() { this.blip(880, 0.05); setTimeout(() => this.blip(1320, 0.05), 90); }
   deny() { this.blip(300, 0.07); setTimeout(() => this.blip(240, 0.07), 110); }
   clunk(pos, big = 1) { this._oneshot((ctx, t) => {

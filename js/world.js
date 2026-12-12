@@ -78,10 +78,12 @@ export class World {
 
   // ------------------------------------------------------------- sky
   _buildSky() {
-    const geo = new THREE.SphereGeometry(900000, 64, 32);
-    // real sky: NASA/Goddard SVS Deep Star Maps 2020 (Gaia DR2), stored as sRGB(linear*5)
-    const starTex = this.tex('assets/tex/starmap_8k.jpg');
-    starTex.generateMipmaps = true; starTex.minFilter = THREE.LinearMipmapLinearFilter;
+    const geo = new THREE.SphereGeometry(900000, 96, 48);
+    // background: NASA/Goddard SVS Deep Star Maps 2020 "milkyway" (the sky with the Hipparcos/Tycho stars
+    // taken out: Milky Way light, dust lanes and the faint Gaia star field), stored as sRGB(linear * MW_K)
+    const MW_K = 6.0;
+    const mwTex = this.tex('assets/tex/milkyway_8k.jpg');
+    mwTex.generateMipmaps = true; mwTex.minFilter = THREE.LinearMipmapLinearFilter; mwTex.anisotropy = 4;
     // orient the galaxy: map-frame galactic pole/centre -> where we want them in game space
     const nMap = new THREE.Vector3(0.8647, -0.4472, -0.2286).normalize();
     const gcMap = new THREE.Vector3(-0.173, -0.38, 0.904);
@@ -90,8 +92,9 @@ export class World {
     const basis = (n, c) => { c = c.clone().sub(n.clone().multiplyScalar(c.dot(n))).normalize(); const b = new THREE.Vector3().crossVectors(n, c); return new THREE.Matrix3().set(n.x, c.x, b.x, n.y, c.y, b.y, n.z, c.z, b.z); };
     const Bm = basis(nMap, gcMap), Bg = basis(nGame, gcGame);
     const skyRot = Bm.clone().multiply(Bg.clone().transpose()); // game dir -> map dir
+    this.skyRot = skyRot;
     const mat = new THREE.ShaderMaterial({
-      uniforms: { uSun: this.sunUniform, uTime: { value: 0 }, uFade: { value: 1 }, uStars: { value: starTex }, uRot: { value: skyRot }, uExp: { value: 1.1 } },
+      uniforms: { uSun: this.sunUniform, uTime: { value: 0 }, uFade: { value: 1 }, uStars: { value: mwTex }, uRot: { value: skyRot }, uExp: { value: 1.0 / MW_K } },
       vertexShader: `varying vec3 vDir; void main(){ vDir=normalize(position); gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
       fragmentShader: `
         uniform vec3 uSun; uniform float uTime; uniform float uFade; uniform sampler2D uStars; uniform mat3 uRot; uniform float uExp; varying vec3 vDir;
@@ -103,10 +106,7 @@ export class World {
           vec2 uv2=vec2(atan(-m.z,-m.x)*0.15915494, uv.y);
           vec2 dx=dFdx(uv), dx2=dFdx(uv2), dy=dFdy(uv), dy2=dFdy(uv2);
           if(abs(dx2.x)<abs(dx.x)) dx.x=dx2.x; if(abs(dy2.x)<abs(dy.x)) dy.x=dy2.x;
-          vec3 col=textureGrad(uStars,uv,dx,dy).rgb*0.2;
-          // let star cores punch through the tone curve
-          float l=dot(col,vec3(0.3,0.5,0.2));
-          col*=uExp*(1.0+6.0*smoothstep(0.06,0.4,l));
+          vec3 col=textureGrad(uStars,uv,dx,dy).rgb*uExp;
           // the sun
           float sd=max(0.0,dot(d,uSun));
           float ang=acos(min(1.0,sd));
@@ -123,40 +123,48 @@ export class World {
     this.skyMat = mat;
     this.sky.add(sky);
 
-    // bright stars as points
-    const N = 900, pos = new Float32Array(N * 3), col = new Float32Array(N * 3), size = new Float32Array(N);
-    const gN = new THREE.Vector3(0.331, 0.857, -0.394).normalize();
-    for (let i = 0; i < N; i++) {
-      let v;
-      do { v = new THREE.Vector3().randomDirection(); } while (Math.abs(v.dot(gN)) > 0.35 * Math.random() + 0.12 && Math.random() < 0.55);
-      v.multiplyScalar(800000);
-      pos.set([v.x, v.y, v.z], i * 3);
-      const t = Math.random();
-      const c = t < 0.15 ? [1.0, 0.72, 0.5] : t < 0.35 ? [1, 0.9, 0.78] : t < 0.8 ? [0.92, 0.95, 1] : [0.7, 0.8, 1.0];
-      col.set(c, i * 3);
-      const m = Math.pow(Math.random(), 5);
-      size[i] = 0.5 + m * 4.0;
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    g.setAttribute('size', new THREE.BufferAttribute(size, 1));
+    // stars: the real catalogue (ESA Hipparcos + Tycho-2, from NASA HEASARC), each one a crisp point at its
+    // true position, brightness and colour, so they stay sharp at any resolution
     const sm = new THREE.ShaderMaterial({
-      uniforms: { uPR: { value: Math.min(2, window.devicePixelRatio) }, uTime: { value: 0 }, uFade: { value: 1 } },
-      vertexShader: `attribute float size; attribute vec3 color; varying vec3 vC; varying float vB; uniform float uPR; uniform float uTime;
-        void main(){ vC=color; vec4 mv=modelViewMatrix*vec4(position,1.0); gl_Position=projectionMatrix*mv;
-          float tw=0.85+0.15*sin(uTime*2.0+position.x*0.001+position.y*0.0007);
-          vB=size*tw; gl_PointSize=max(1.5,size*1.6)*uPR; }`,
-      fragmentShader: `varying vec3 vC; varying float vB; uniform float uFade;
-        void main(){ vec2 p=gl_PointCoord-0.5; float d=length(p);
-          float core=exp(-d*d*60.0); float halo=exp(-d*d*12.0)*0.25;
-          float a=(core+halo)*vB*0.5;
-          gl_FragColor=vec4(vC*a*uFade, 1.0); }`,
+      uniforms: { uPR: { value: 1 }, uFade: { value: 1 }, uK: { value: 1 }, uFov: { value: 1 } },
+      vertexShader: `attribute float mag; attribute vec3 color; varying vec3 vC; varying float vI; varying float vS;
+        uniform float uPR; uniform float uK; uniform float uFov;
+        void main(){ vec4 mv=modelViewMatrix*vec4(position,1.0); gl_Position=projectionMatrix*mv;
+          // brightness from magnitude, compressed the way a long exposure would show it
+          float I = 2.2 * pow(10.0, -0.21 * (mag + 1.0)) * uK * uFov;
+          // bright stars grow a little (their glow comes from bloom); faint ones stay a single soft pixel
+          float s = 1.15 + 2.6 * sqrt(min(I, 4.0));
+          vS = s * uPR; gl_PointSize = vS + 1.0;
+          vI = I * 2.4 / (s * s * 0.25) ;
+          vC = color; }`,
+      fragmentShader: `varying vec3 vC; varying float vI; varying float vS; uniform float uFade;
+        void main(){ vec2 p=(gl_PointCoord-0.5)*(vS+1.0); float r2=dot(p,p)/(vS*vS*0.25);
+          float a=exp(-r2*2.2);
+          if(a<0.004) discard;
+          gl_FragColor=vec4(vC*vI*a*uFade, 1.0); }`,
       transparent: false, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
     });
-    const stars = new THREE.Points(g, sm); stars.renderOrder = -999; stars.frustumCulled = false;
     this.starMat = sm;
-    this.sky.add(stars);
+    import('../assets/bin/stars.js').then(mod => {
+      const bin = Uint8Array.from(atob(mod.default), c => c.charCodeAt(0));
+      const n = (bin.length / 8) | 0, dv = new DataView(bin.buffer);
+      const pos = new Float32Array(n * 3), col = new Float32Array(n * 3), mag = new Float32Array(n);
+      const inv = skyRot.clone().transpose(), v = new THREE.Vector3();
+      for (let i = 0; i < n; i++) {
+        const o = i * 8;
+        v.set(dv.getInt16(o, true), dv.getInt16(o + 2, true), dv.getInt16(o + 4, true)).normalize().applyMatrix3(inv).multiplyScalar(800000);
+        pos[i * 3] = v.x; pos[i * 3 + 1] = v.y; pos[i * 3 + 2] = v.z;
+        mag[i] = bin[o + 6] / 20 - 2;
+        const [r, g, b] = bvColor(bin[o + 7] / 100 - 0.4);
+        col[i * 3] = r; col[i * 3 + 1] = g; col[i * 3 + 2] = b;
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      g.setAttribute('mag', new THREE.BufferAttribute(mag, 1));
+      const stars = new THREE.Points(g, sm); stars.renderOrder = -999; stars.frustumCulled = false;
+      this.sky.add(stars);
+    }).catch(e => console.warn('stars', e));
   }
 
   // ------------------------------------------------------------- gas giant + rings
@@ -345,11 +353,13 @@ export class World {
     // docking arm: out along +x at the front
     // a truss boom from Gateway's forward port out to the Wren's dorsal hatch
     const armMat = pbr('Metal032', { color: 0x9aa0a6, roughness: 0.8, envMap: this.hwEnv, envMapIntensity: 0.6 });
-    const arm = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, 76, 16), armMat); arm.rotation.z = Math.PI / 2; arm.position.set(56, 7.5, -176); st.add(arm);
-    for (let k = 0; k < 6; k++) { const r = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 1.2, 16), dark); r.rotation.z = Math.PI / 2; r.position.set(26 + k * 12, 7.5, -176); st.add(r); }
-    const collar = new THREE.Mesh(new THREE.CylinderGeometry(2.0, 2.6, 5, 24), metal); collar.position.set(94, 6.25, -176); st.add(collar);
-    // dock point: the Wren sits beside the arm, nose along station -z
-    this.dockLocal = new THREE.Vector3(94, -2.2, -180 + 2);
+    // the Wren is 300 m of ship: she rides clear of the station at the end of a long boom
+    const AX0 = 18, AX1 = 153;
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 1.6, AX1 - AX0, 16), armMat); arm.rotation.z = Math.PI / 2; arm.position.set((AX0 + AX1) / 2, 7.5, -176); st.add(arm);
+    for (let k = 0; k < 11; k++) { const r = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.2, 1.2, 16), dark); r.rotation.z = Math.PI / 2; r.position.set(26 + k * 12, 7.5, -176); st.add(r); }
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 3.4, 6, 24), metal); collar.rotation.z = Math.PI / 2; collar.position.set(AX1 - 1, 7.5, -176); st.add(collar);
+    // dock point: the Wren lies along the boom's end, nose along station -z
+    this.dockLocal = new THREE.Vector3(178, -2.2, -178);
     // lights
     this.navLights = [];
     const mk = (c, x, y, z, s = 2.2, blink = 0) => {
@@ -357,9 +367,9 @@ export class World {
       m.position.set(x, y, z); st.add(m); this.navLights.push({ m, blink, base: new THREE.Color(c) }); return m;
     };
     // floodlight on the arm
-    mk(new THREE.Color(3, 2.6, 2), 80, 9.5, -176, 0.5, 0);
+    mk(new THREE.Color(3, 2.6, 2), 140, 9.5, -176, 0.5, 0);
     const flood = new THREE.SpotLight(0xffe2b8, 500, 120, 0.7, 0.6, 2);
-    flood.position.set(78, 11, -168); flood.target.position.set(94, -2, -186); st.add(flood); st.add(flood.target);
+    flood.position.set(138, 11, -168); flood.target.position.set(155, -2, -186); st.add(flood); st.add(flood.target);
     this.stationLights = [flood];
     // station glow halo (for long shots)
     st.traverse(o => { if (o.isMesh) { o.castShadow = false; o.receiveShadow = false; } });
@@ -553,7 +563,6 @@ export class World {
     this.sun.position.copy(sunScene).multiplyScalar(60);
     this.sun.target.position.set(0, 0, 0);
     this.planetMat.uniforms.uTime.value = this.time;
-    this.starMat.uniforms.uTime.value = this.time;
     // station motion
     this.hab.rotation.z += dt * 0.05;
     this.hab2.rotation.z -= dt * 0.08;
@@ -663,4 +672,22 @@ export function noiseTexture(size, rgb, amp) {
   // blotches
   for (let i = 0; i < 60; i++) { g.fillStyle = `rgba(${Math.random() < .5 ? '90,80,70' : '255,255,255'},${Math.random() * 0.12})`; g.beginPath(); g.arc(Math.random() * size, Math.random() * size, Math.random() * size * 0.1, 0, 7); g.fill(); }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; return t;
+}
+
+// star colour from B-V: blackbody temperature (Ballesteros 2012), then an sRGB-ish tint normalised to unit luminance
+function bvColor(bv) {
+  bv = Math.max(-0.4, Math.min(2.0, bv));
+  const T = 4600 * (1 / (0.92 * bv + 1.7) + 1 / (0.92 * bv + 0.62));
+  const t = T / 100;
+  let r, g, b;
+  if (t <= 66) { r = 255; g = 99.47 * Math.log(t) - 161.12; b = t <= 19 ? 0 : 138.52 * Math.log(t - 10) - 305.04; }
+  else { r = 329.7 * Math.pow(t - 60, -0.1332); g = 288.12 * Math.pow(t - 60, -0.0755); b = 255; }
+  r = Math.max(0, Math.min(255, r)) / 255; g = Math.max(0, Math.min(255, g)) / 255; b = Math.max(0, Math.min(255, b)) / 255;
+  // to linear, soften the saturation (the eye sees star colour faintly), normalise brightness
+  const lin = c => Math.pow(c, 2.2);
+  r = lin(r); g = lin(g); b = lin(b);
+  const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const k = 0.55;
+  r = l + (r - l) * k; g = l + (g - l) * k; b = l + (b - l) * k;
+  return [r / l, g / l, b / l];
 }
