@@ -55,6 +55,11 @@ function mergedModel(name) {
       if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
       if (!g.index) { const n = g.attributes.position.count, ix = new (n > 65535 ? Uint32Array : Uint16Array)(n); for (let i = 0; i < n; i++) ix[i] = i; g.setIndex(new THREE.BufferAttribute(ix, 1)); }
       const mat = o.material; mat.vertexColors = false;
+      if (!mat.userData.safe) {   // keep highlights finite: mirror-smooth + very bright emissive can overflow the HDR buffer
+        mat.userData.safe = true;
+        if (mat.roughness !== undefined) mat.roughness = Math.max(0.08, mat.roughness);
+        if (mat.emissiveIntensity > 4) mat.emissiveIntensity = 4;
+      }
       if (!byMat.has(mat)) byMat.set(mat, []); byMat.get(mat).push(g);
     });
     const parts = [];
@@ -194,8 +199,11 @@ export class Ship {
     // rooms out of sight are not drawn: doors only open within 2.4 m, so the bridge is hidden aft of
     // the crew module and engineering is hidden until you reach its door
     const vb = cam.z < -3.3, ve = cam.z > 12.0;
-    for (const k of this.roomKits.bridge || []) k.visible = vb;
-    for (const k of this.roomKits.eng || []) k.visible = ve;
+    if (vb !== this._vb || ve !== this._ve) {
+      this._vb = vb; this._ve = ve; this.visChanged = true;
+      for (const k of this.roomKits.bridge || []) k.visible = vb;
+      for (const k of this.roomKits.eng || []) k.visible = ve;
+    }
     const vs = this.vlights;
     for (const v of vs) { const d = v.position.distanceTo(cam); v.score = v.intensity > 0.001 ? d - v.distance * 0.35 : 1e9; }
     vs.sort((a, b) => a.score - b.score);

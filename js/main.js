@@ -17,6 +17,17 @@ import { Story } from './story.js';
 const $ = s => document.querySelector(s);
 const params = new URLSearchParams(location.search);
 
+// replaces any non-finite / absurd HDR value before bloom, so one bad pixel can never bloom into a black block
+const SanitizeShader = {
+  uniforms: { tDiffuse: { value: null } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; varying vec2 vUv;
+    void main(){ vec4 c = texture2D(tDiffuse, vUv);
+      bvec4 bad = bvec4(c.r != c.r || c.r > 6.0e4, c.g != c.g || c.g > 6.0e4, c.b != c.b || c.b > 6.0e4, c.a != c.a);
+      if (any(bad)) c = vec4(0.0, 0.0, 0.0, 1.0);
+      gl_FragColor = vec4(min(max(c.rgb, 0.0), vec3(48.0)), 1.0); }`,
+};
+
 const GradeShader = {
   uniforms: {
     tDiffuse: { value: null }, uTime: { value: 0 }, uAspect: { value: 1 },
@@ -125,6 +136,7 @@ class Game {
     const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
     const comp = this.composer = new EffectComposer(r, rt);
     comp.addPass(new RenderPass(this.scene, this.camera));
+    comp.addPass(new ShaderPass(SanitizeShader));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.55, 0.6, 0.86);
     comp.addPass(this.bloom);
     comp.addPass(new OutputPass());
@@ -395,6 +407,8 @@ class Game {
     if (!this.paused && !this.over) this.step(dt);
     else if (this.paused) dt = 0;
     this.grade.uniforms.uTime.value = time;
+    // a resolution change resizes (and so clears) the canvas: do it before drawing, never between draw and present
+    if (this._pendingPR) { this.renderer.setPixelRatio(this._pendingPR); this._pendingPR = 0; this.resize(); }
     this._shadows();
     this.composer.render(dt);
     this._adapt(raw);
@@ -404,7 +418,7 @@ class Game {
     const sm = this.renderer.shadowMap; sm.autoUpdate = false;
     const q = this.flight.quat, lq = this._shQ || (this._shQ = new THREE.Quaternion(2, 0, 0, 0));
     this._shN = (this._shN || 0) + 1;
-    if (Math.abs(q.dot(lq)) < 0.999999 || this._shN >= 4) { sm.needsUpdate = true; lq.copy(q); this._shN = 0; }
+    if (Math.abs(q.dot(lq)) < 0.999999 || this._shN >= 4 || this.ship.visChanged) { sm.needsUpdate = true; lq.copy(q); this._shN = 0; this.ship.visChanged = false; }
   }
   // dynamic resolution: hold a smooth frame rate by trading render resolution
   _adapt(raw) {
@@ -415,13 +429,17 @@ class Game {
     const avg = a.sum / a.n; this._ad = null;
     const cap = this.resCap, cur = this.renderer.getPixelRatio();
     let next = cur;
-    if (avg > 0.024) next = Math.max(0.5, cur - (avg > 0.04 ? 0.25 : 0.1));
+    // lower only after two slow windows in a row (or one very slow one), and never more often than every 4 s:
+    // each change reallocates the render targets, which must not happen constantly
+    const now = performance.now();
+    if (avg > 0.024) { this._badN = (this._badN || 0) + 1; if ((this._badN >= 2 || avg > 0.045) && now - (this._lastPR || 0) > 4000) { next = Math.max(0.5, cur - (avg > 0.04 ? 0.25 : 0.1)); this._badN = 0; } }
     else if (avg < 0.0175 && cur < cap) { this._goodN = (this._goodN || 0) + 1; if (this._goodN >= 3 && performance.now() > (this._noRaise || 0)) { next = Math.min(cap, cur + 0.1); this._goodN = 0; } }
-    else this._goodN = 0;
+    else { this._goodN = 0; this._badN = 0; }
+    if (avg <= 0.024) this._badN = 0;
     if (next < cur && this._raisedAt && performance.now() - this._raisedAt < 4000) this._noRaise = performance.now() + 30000; // raising didn't hold: stop trying for a while
     if (Math.abs(next - cur) > 0.01) {
       if (next > cur) this._raisedAt = performance.now();
-      this.renderer.setPixelRatio(next); this.resize();
+      this._pendingPR = next; this._lastPR = now;
     }
   }
   step(dt) {
