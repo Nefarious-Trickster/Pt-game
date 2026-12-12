@@ -60,12 +60,13 @@ const MIX = {
 };
 // recorded score: Kevin MacLeod (incompetech.com), CC BY 4.0. The synth score above stays as fallback + stingers.
 const TRACKS = {
-  title: ['infinite_perspective'],
-  calm: ['dreams_become_real', 'frozen_star', 'clean_soul'],
-  quiet: ['clean_soul', 'long_note_three'],
-  tension: ['interloper'],
-  awe: ['impact_lento', 'infinite_perspective'],
-  reveal: ['lightless_dawn'],
+  // Scott Buckley (scottbuckley.com.au), CC BY 4.0
+  title: ['sb_last_and_first_light'],
+  calm: ['sb_cirrus', 'sb_adrift_among_infinite_stars', 'sb_hymn_to_the_dawn'],
+  quiet: ['sb_permafrost', 'sb_the_long_dark'],
+  tension: ['sb_decoherence', 'sb_the_encounter'],
+  awe: ['sb_celestial', 'sb_age_of_wonder'],
+  reveal: ['sb_aphelion'],
   silence: [],
 };
 const LAYERS = ['pad', 'organ', 'choir', 'strings', 'bass', 'arp', 'bell', 'keys', 'pulse', 'tick'];

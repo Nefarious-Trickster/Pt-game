@@ -108,7 +108,8 @@ export class Ship {
       fabric: pbr('Fabric030', { color: 0x8a9aa6, repeat: 2 }),
       blanket: pbr('Fabric030', { color: 0xc08a64, repeat: 2.5 }),
       leather: pbr('Rubber004', { color: 0x9a9ca0, roughness: 0.8, envMap: env, envMapIntensity: 0.3 }),
-      glass: new THREE.MeshPhysicalMaterial({ color: 0xa8c4d0, roughness: 0.04, metalness: 0, transparent: true, opacity: 0.05, envMap: env, envMapIntensity: 0.2, depthWrite: false }),
+      // windows only ever ADD faint reflections: space behind them stays black
+      glass: new THREE.MeshStandardMaterial({ color: 0x000000, roughness: 0.06, metalness: 0, transparent: true, blending: THREE.AdditiveBlending, envMap: env, envMapIntensity: 0.06, depthWrite: false }),
       stripWarm: new THREE.MeshBasicMaterial({ color: new THREE.Color(2.6, 2.2, 1.7) }),
       stripTeal: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.5, 2.2, 2.0) }),
       stripRed: new THREE.MeshBasicMaterial({ color: new THREE.Color(0.2, 0.0, 0.0) }),

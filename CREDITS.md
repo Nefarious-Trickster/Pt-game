@@ -2,7 +2,7 @@
 
 | Asset | Source | License |
 |---|---|---|
-| Music: "Infinite Perspective", "Dreams Become Real", "Clean Soul", "Frozen Star", "Interloper", "Long Note Three", "Impact Lento", "Lightless Dawn" | Kevin MacLeod, incompetech.com | CC BY 4.0 |
+| Music: "Last and First Light", "Cirrus", "Adrift Among Infinite Stars", "Hymn to the Dawn", "Permafrost", "The Long Dark", "Decoherence", "The Encounter", "Celestial", "Age of Wonder", "Aphelion" | Scott Buckley, scottbuckley.com.au | CC BY 4.0 |
 | Star map (`assets/tex/starmap_8k.jpg`) | NASA/Goddard Space Flight Center Scientific Visualization Studio, *Deep Star Maps 2020*; Gaia DR2: ESA/Gaia/DPAC | NASA media usage guidelines / credit required |
 | Gas giant + ring textures (`8k_jupiter.jpg`, `8k_saturn_ring_alpha.png`) | Solar System Scope (solarsystemscope.com/textures) | CC BY 4.0 |
 | Ice moon map (`europa_8k.jpg`) | USGS Astrogeology Science Center, Europa Voyager/Galileo SSI global mosaic | Public domain |
