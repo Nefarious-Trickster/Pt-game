@@ -207,6 +207,8 @@ export class Ship {
     this.beaconPool = [];
     // soft bounce light for the deck you are on (big rooms need more than six point lights can give)
     this.fill = new THREE.HemisphereLight(0xc4d4e2, 0x1c1f22, 0); this.interior.add(this.fill);
+    // the captain's wrist lamp: a soft light that follows you while the ship is on reserve power
+    this.handLight = new THREE.PointLight(0xffe2c4, 0, 7.5, 1.6); this.interior.add(this.handLight); this._hand = 0;
     for (let i = 0; i < BEACON_POOL; i++) { const l = new THREE.SpotLight(0xff2010, 0, 10, 0.5, 0.6, 1.5); this.interior.add(l, l.target); this.beaconPool.push(l); }
   }
   // assign the real lights to the virtual lights that matter most from where the camera is
@@ -216,6 +218,9 @@ export class Ship {
     // only the deck the camera is on is drawn
     if (this.interior.visible) this.setDeck(this.deckAt(cam.x, cam.z));
     const vs = this.vlights;
+    { const want = this.power === 'emergency' && this.interior.visible ? 1 : 0;
+      this._hand += (want - this._hand) * Math.min(1, dt * 1.5);
+      this.handLight.position.set(cam.x, cam.y + 0.25, cam.z); this.handLight.intensity = 2.6 * this._hand; }
     // lights stay in their own zone (walls do not stop a point light): the concourse's big lamps light only the concourse
     const lit = z => !z || z === this.active || (z !== 'hall' && this.decks[z]?.group.visible);
     for (const v of vs) { const d = v.position.distanceTo(cam); v.score = v.intensity > 0.001 && lit(v.zone) ? d - v.distance * 0.35 : 1e9; }
@@ -496,7 +501,11 @@ export class Ship {
     // =========================================================== MAIN CONCOURSE: 75 m spine of the ship
     const H = this.island('hall'); this._cur = H;
     // model x runs aft along ship z; model z (-17.4 .. 0.2) runs across. Its floor lands at y≈0
-    const hall = this.kit('r_hall', 191.4, 0.014, 0, -PI / 2, 1, { parent: H, env: 0.4, onLoad: g => this._hallFloor(g) });
+    const hall = this.kit('r_hall', 191.4, 0.014, 0, -PI / 2, 1, { parent: H, env: 0.4, onLoad: (g, parts) => {
+      this._hallFloor(g);
+      // the source plating is all full metal: lamps then only make highlights and the deck reads black. Part-metal takes light.
+      for (const { mat } of parts) if (mat.metalness > 0.6) { mat.metalness = 0.6; mat.needsUpdate = true; }
+    } });
     for (let z = -20; z <= 46; z += 8) this.L('hall', 0xd8e6f2, 48, 26, HC, 4.6, z);
     { // the corridor model is open to the sky: a plated ceiling with cross-beams and light troughs closes it
       const CW = 26, CL = 77, cz = (FZ + AZ) / 2, CY = 5.92;
@@ -947,7 +956,7 @@ export class Ship {
       if (l === this.reactorLight) continue;
       const base = l.userData.base;
       let lk = k;
-      if (emerg) lk *= 0.075;
+      if (emerg) lk *= 0.22; // reserve power: dim amber, but enough to find your way
       else if (ramp) { const on = Math.max(0, Math.min(1, (this.powerT - (l.userData.delay || 0)) * 3)); lk *= on * (on > 0 && on < 1 && Math.random() < 0.45 ? 0.15 : 1); }
       l.intensity = base.intensity * lk * (level > 1 ? 0.45 : 1);
       l.color.copy(base.color);
@@ -957,12 +966,12 @@ export class Ship {
     const gk = emerg ? 0.05 : ramp ? Math.min(1, this.powerT / 2.5) : 1;
     for (const m of this.glowMats || []) if (!this.reactorGlow.includes(m)) m.emissiveIntensity = m.userData.glow * gk * k * (emerg && m.userData.emergOff ? 0 : 1);
     // reflections of a lit room would give the dark ship away
-    const ek = (emerg ? 0.12 : 0.12 + 0.88 * gk) * Math.max(0.15, k);
+    const ek = (emerg ? 0.38 : 0.38 + 0.62 * gk) * Math.max(0.15, k);
     if (ek !== this._ek) { this._ek = ek; for (const m of this.kitMats) m.envMapIntensity = m.userData.env0 * ek; }
     for (const m of this.signs || []) m.material.color.setScalar(emerg ? 0.35 : 1.6 * gk);
     if (this.fill) {
       // ease between zones so stepping through a doorway does not snap the room's ambient level
-      const fillT = (ISL[this.active]?.fill || 0.1) * k * (emerg ? 0.12 : gk);
+      const fillT = (ISL[this.active]?.fill || 0.1) * k * (emerg ? 0.45 : Math.max(0.45, gk));
       this._fill = this._fill === undefined ? fillT : this._fill + (fillT - this._fill) * Math.min(1, dt * 2.2);
       this.fill.intensity = this._fill;
       this.fill.color.set(0xc4d4e2); if (emerg) this.fill.color.lerp(amber, 0.7);
