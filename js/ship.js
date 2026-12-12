@@ -499,7 +499,7 @@ export class Ship {
     this.doorway('lounge', 'lounge', PW, 10.5, port, { w: 1.4, wall: PWALL + 0.95, deep: 0.8, sign: 'OBSERVATION' });
     this.doorway('eng', 'eng', HC, AZ, aft, { w: 1.0, wall: WALL, deep: 0.8, sign: 'ENGINEERING' });
     this.doorway('cabinA', 'cabinA', SW, -12.2, star, { w: 1.0, wall: SWALL, deep: 0.35, sign: 'CREW CABIN 1' });
-    this.doorway('datacore', 'datacore', SW, -3.9, star, { w: 1.1, wall: SWALL, deep: 2.2, line: 0.5, sign: 'DATA CORE' });
+    this.doorway('datacore', 'datacore', SW, -3.9, star, { w: 1.1, wall: SWALL, deep: 2.2, sign: 'DATA CORE' });
     this.doorway('cabinB', 'cabinB', SW, 6, star, { w: 1.0, wall: SWALL, deep: 0.35, sign: 'CREW CABIN 2' });
     this._cur = null;
     A.hallEntry = new THREE.Vector3(HC, 0, -22.0);
