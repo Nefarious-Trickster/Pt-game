@@ -64,6 +64,27 @@ export class Hud {
         x.beginPath(); x.moveTo(11, 0); x.lineTo(-6, -8); x.lineTo(-6, 8); x.closePath(); x.fill(); x.restore();
       }
     }
+    // the warning: a spear gathering (red, pulsing), and its line once it's flying
+    for (const f of g.flocks || []) {
+      const st = f.stream; if (!st || f.dead) continue;
+      const pulse = 0.55 + 0.45 * Math.sin(g.time * 22);
+      if (!st.launched) {
+        const s = this.proj(st.gather, cam);
+        const on = !s.behind && s.x > 20 && s.x < W - 20 && s.y > 20 && s.y < H - 20;
+        x.strokeStyle = `rgba(255,80,60,${pulse})`; x.fillStyle = `rgba(255,80,60,${pulse})`; x.lineWidth = 2.4;
+        if (on) {
+          const r = 16 + 10 * (st.t / 1.25);
+          x.beginPath(); x.arc(s.x, s.y, r, 0, Math.PI * 2); x.stroke();
+          x.font = '600 13px "IBM Plex Mono", monospace'; x.textAlign = 'center'; x.fillText('!', s.x, s.y + 5);
+        } else {
+          let ax = s.nx, ay = -s.ny; if (s.behind) { ax = -ax; ay = -ay; }
+          const a = Math.atan2(ay, ax), px = cx + Math.cos(a) * R * 0.8, py = cy + Math.sin(a) * R * 0.8;
+          x.save(); x.translate(px, py); x.rotate(a); x.beginPath(); x.moveTo(16, 0); x.lineTo(-8, -12); x.lineTo(-8, 12); x.closePath(); x.fill(); x.restore();
+        }
+        x.font = '600 11px "IBM Plex Mono", monospace'; x.textAlign = 'center'; x.fillStyle = `rgba(255,90,70,${pulse})`;
+        x.fillText('INCOMING · MOVE', cx, cy - R * 0.62);
+      }
+    }
     // lead pip on the target
     if (g.target && g.lead) {
       const s = this.proj(g.lead, cam);
@@ -99,7 +120,7 @@ export class Hud {
     bar(by, P.shield / P.def.shield, '#7fd6ff', 'SHIELD');
     bar(by + 11, P.hull / P.def.hull, P.hull < P.def.hull * 0.3 ? RED : '#f2efe6', 'HULL');
     bar(by + 22, P.boostE, P.boostLock > 0 ? RED : WARM, 'BOOST');
-    bar(by - 11, g.energy, g.light > 0.5 ? '#fff3c4' : 'rgba(255,243,196,0.45)', g.light > 0.5 ? 'LIGHT' : 'LIGHT  ·  SHADOW');
+    if (g.railCool > 0) bar(by - 11, 1 - g.railCool / P.def.rail.cool, 'rgba(150,200,255,0.5)', 'RAIL');
     // speed
     x.fillStyle = DIM; x.textAlign = 'left'; x.font = '500 11px "IBM Plex Mono", monospace';
     const sp = P.vel.length();

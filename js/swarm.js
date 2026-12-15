@@ -1,6 +1,6 @@
 // The swarm: bioluminescent motes that fly as one murmuration. Hundreds share one instanced mesh.
 // The flock body flows around a drifting leader through a breathing, folding shape; streams peel off,
-// dive through the player and curl back. They live in the planet's shadow: sunlight slowly burns them.
+// dive through the player and curl back.
 import * as THREE from 'three';
 import { loadGLTF } from './materials.js';
 
@@ -61,7 +61,7 @@ export class Flock {
     this.glow.frustumCulled = false; scene.add(this.glow);
 
     this.pos = new Float32Array(n * 3); this.vel = new Float32Array(n * 3);
-    this.hp = new Float32Array(n).fill(hp); this.alive = new Uint8Array(n).fill(1); this.alive_n = n;
+    this.hp = new Float32Array(n).fill(hp); this.alive = new Uint8Array(n).fill(1); this.alive_n = n; this.n0 = n;
     this.mode = new Uint8Array(n); this.modeT = new Float32Array(n); this.hitT = new Float32Array(n);
     this.home = new Float32Array(n * 3); // each mote's place in the flock's shape (unit sphere, flattened)
     for (let i = 0; i < n; i++) {
@@ -75,7 +75,7 @@ export class Flock {
     this.spin = new THREE.Quaternion(); this.spinAxis = new THREE.Vector3().randomDirection(); this.burn = 0;
     this.dead = false;
   }
-  // w: { player, time, sunlit(p) -> 0..1, onRam(i, flock), onDie(pos, burnt) }
+  // w: { player, canStream(flock), onWindup(flock), onLaunch(flock), onNearMiss(flock, d), onRam(i, flock), onDie(pos) }
   update(dt, w) {
     if (this.dead) return;
     const P = w.player, n = this.n, p = this.pos, v = this.vel;
@@ -83,8 +83,8 @@ export class Flock {
     // ---- leader: stalks the player at a standoff, sweeping around them
     const toP = tv.copy(P.pos).sub(this.leader), dP = toP.length();
     const side = tv2.copy(toP).cross(tv3.set(0, 1, 0)).normalize();
-    const stand = 380 + 160 * Math.sin(this.t * 0.21);
-    const goal = tv3.copy(P.pos).addScaledVector(toP.normalize(), -stand).addScaledVector(side, 260 * Math.sin(this.t * 0.33)).add(tv2.set(0, 120 * Math.sin(this.t * 0.17), 0));
+    const stand = 230 + 110 * Math.sin(this.t * 0.21);
+    const goal = tv3.copy(P.pos).addScaledVector(toP.normalize(), -stand).addScaledVector(side, 170 * Math.sin(this.t * 0.33)).add(tv2.set(0, 80 * Math.sin(this.t * 0.17), 0));
     const lspeed = this.speed * (dP > 1500 ? 1.6 : 0.85);
     const want = goal.sub(this.leader); const wl = want.length(); if (wl > 1) want.multiplyScalar(Math.min(lspeed, wl * 0.6) / wl);
     this.lvel.lerp(want, 1 - Math.exp(-0.8 * dt));
@@ -94,38 +94,73 @@ export class Flock {
     tq.setFromAxisAngle(this.spinAxis, dt * 0.35); this.spin.premultiply(tq);
     if (Math.random() < dt * 0.1) this.spinAxis.randomDirection();
     const fold = Math.sin(this.t * 0.5) * 0.8;
-    // ---- streams: a ribbon of motes peels off and dives through the player
+    // ---- streams: a ribbon of motes gathers into a spear (the telegraph), then commits to a straight run
+    // at where the player is heading. It does not home: strafing, boosting or drifting off the line dodges it.
     this.streamT -= dt;
-    if (this.streamT <= 0 && dP < 1600 && !P.dead) {
-      this.streamT = (3.5 + Math.random() * 3) / this.aggr;
-      const k = Math.min(this.alive_n, 6 + Math.floor(Math.random() * 10 * this.aggr));
-      let start = Math.floor(Math.random() * n), got = 0;
-      for (let j = 0; j < n && got < k; j++) { const i = (start + j) % n; if (this.alive[i] && this.mode[i] === 0) { this.mode[i] = 1; this.modeT[i] = got * 0.07; got++; } }
+    if (this.streamT <= 0 && dP < 1500 && dP > 250 && !P.dead && !this.stream && w.canStream(this)) {
+      this.streamT = (5 + Math.random() * 4) / this.aggr;
+      const k = Math.min(this.alive_n - 2, 5 + Math.floor(Math.random() * 6 * this.aggr));
+      if (k > 2) {
+        const gather = tv.copy(P.pos).sub(this.leader).normalize().multiplyScalar(S * 1.4).add(this.leader);
+        this.stream = { gather: gather.clone(), t: 1.25, launched: false, members: [], dir: new THREE.Vector3(), from: gather.clone(), closest: 1e9, done: false };
+        let start = Math.floor(Math.random() * n), got = 0;
+        for (let j = 0; j < n && got < k; j++) { const i = (start + j) % n; if (this.alive[i] && this.mode[i] === 0) { this.mode[i] = 1; this.modeT[i] = got; this.stream.members.push(i); got++; } }
+        w.onWindup(this);
+      }
+    }
+    const st = this.stream;
+    if (st) {
+      st.t -= dt;
+      if (!st.launched && st.t <= 0) {
+        // aim once: where the player will be when the spear arrives
+        // true intercept: |P + V t - G| = sp t. Hold your line and it finds you; change it and it can't.
+        const sp = this.speed * 2.1, r = tv.copy(P.pos).sub(st.gather);
+        const a = P.vel.lengthSq() - sp * sp, b = 2 * r.dot(P.vel), c = r.lengthSq();
+        const disc = b * b - 4 * a * c;
+        let tt = disc > 0 ? (-b - Math.sqrt(disc)) / (2 * a) : r.length() / sp;
+        if (!(tt > 0)) tt = r.length() / sp;
+        const aim = tv2.copy(P.pos).addScaledVector(P.vel, tt);
+        st.dir.copy(aim).sub(st.gather).normalize();
+        st.from.copy(st.gather); st.launched = true; st.speed = sp; st.life = 2600 / sp;
+        // each mote converges on its own point near the aim: a narrow cone, not a single file
+        for (const i of st.members) if (this.alive[i]) {
+          this.mode[i] = 3; const i3 = i * 3;
+          tv3.set(aim.x + (Math.random() - 0.5) * 22 - p[i3], aim.y + (Math.random() - 0.5) * 22 - p[i3 + 1], aim.z + (Math.random() - 0.5) * 22 - p[i3 + 2]).normalize().multiplyScalar(sp);
+          v[i3] = tv3.x; v[i3 + 1] = tv3.y; v[i3 + 2] = tv3.z;
+        }
+        w.onLaunch(this);
+      }
+      if (st.launched) {
+        st.life -= dt;
+        // how close the spear's head came: a near miss is worth knowing about
+        const rel = tv.copy(P.pos).sub(st.from), along = rel.dot(st.dir);
+        const travelled = (2600 / st.speed - st.life) * st.speed;
+        if (Math.abs(along - travelled) < 60) st.closest = Math.min(st.closest, rel.addScaledVector(st.dir, -along).length());
+        if (!st.done && travelled > along + 40) { st.done = true; if (st.closest < 45 && !st.hit) w.onNearMiss(this, st.closest); }
+        if (st.life <= 0) { for (const i of st.members) if (this.mode[i] === 3) { this.mode[i] = 2; this.modeT[i] = 2; } this.stream = null; }
+      }
     }
     // ---- motes
     let cx = 0, cy = 0, cz = 0, m = 0;
-    const lit = w.sunlit(this.leader);
-    this.burn = lit;
-    const pv = P.vel;
     for (let i = 0; i < n; i++) {
       if (!this.alive[i]) continue;
       const i3 = i * 3;
       let ax, ay, az;
-      if (this.mode[i] === 1) { // dive at where the player will be
-        this.modeT[i] -= dt;
-        if (this.modeT[i] > 0) { ax = this.leader.x - p[i3]; ay = this.leader.y - p[i3 + 1]; az = this.leader.z - p[i3 + 2]; }
-        else {
-          const lead = 0.6;
-          ax = P.pos.x + pv.x * lead - p[i3]; ay = P.pos.y + pv.y * lead - p[i3 + 1]; az = P.pos.z + pv.z * lead - p[i3 + 2];
-          const d = Math.hypot(ax, ay, az);
-          if (d < 14 && !P.dead) { w.onRam(i, this); continue; }
-          // overshoot: once past the player, curl home
-          if (d < 60 && (ax * v[i3] + ay * v[i3 + 1] + az * v[i3 + 2]) < 0) { this.mode[i] = 2; this.modeT[i] = 2.5; }
+      if (this.mode[i] === 1 || this.mode[i] === 3) {
+        if (this.mode[i] === 1) { // gathering into the spear: tight knot, shivering
+          const j = this.modeT[i];
+          ax = st.gather.x + Math.sin(this.t * 9 + j) * 3 - p[i3]; ay = st.gather.y + Math.cos(this.t * 7 + j * 1.7) * 3 - p[i3 + 1]; az = st.gather.z + Math.sin(this.t * 8 + j * 2.3) * 3 - p[i3 + 2];
+          const d = Math.hypot(ax, ay, az) || 1, sp = Math.min(this.speed * 2.2, d * 4);
+          const k = 1 - Math.exp(-6 * dt);
+          v[i3] += (this.lvel.x + ax / d * sp - v[i3]) * k; v[i3 + 1] += (this.lvel.y + ay / d * sp - v[i3 + 1]) * k; v[i3 + 2] += (this.lvel.z + az / d * sp - v[i3 + 2]) * k;
+        } else { // committed: straight line, no homing
+          // swept test over this step (they move ~20 m a frame relative to the ship)
+          const rx = p[i3] - P.pos.x, ry = p[i3 + 1] - P.pos.y, rz = p[i3 + 2] - P.pos.z;
+          const ux = v[i3] - P.vel.x, uy = v[i3 + 1] - P.vel.y, uz = v[i3 + 2] - P.vel.z, u2 = ux * ux + uy * uy + uz * uz;
+          const tc = u2 > 1e-6 ? Math.min(dt, Math.max(0, -(rx * ux + ry * uy + rz * uz) / u2)) : 0;
+          const qx = rx + ux * tc, qy = ry + uy * tc, qz = rz + uz * tc;
+          if (qx * qx + qy * qy + qz * qz < 144 && !P.dead) { if (st) st.hit = true; w.onRam(i, this); continue; }
         }
-        const d = Math.hypot(ax, ay, az) || 1, sp = this.speed * 1.9;
-        ax = ax / d * sp - v[i3]; ay = ay / d * sp - v[i3 + 1]; az = az / d * sp - v[i3 + 2];
-        const k = 1 - Math.exp(-3.2 * dt);
-        v[i3] += ax * k; v[i3 + 1] += ay * k; v[i3 + 2] += az * k;
       } else {
         if (this.mode[i] === 2 && (this.modeT[i] -= dt) <= 0) this.mode[i] = 0;
         // place in the shape
@@ -147,8 +182,6 @@ export class Flock {
         }
       }
       p[i3] += v[i3] * dt; p[i3 + 1] += v[i3 + 1] * dt; p[i3 + 2] += v[i3 + 2] * dt;
-      // sunlight burns them, slowly
-      if (lit > 0.5) { this.hp[i] -= dt * 0.12 * lit; if (this.hp[i] <= 0) { this.kill(i); w.onDie(tv.set(p[i3], p[i3 + 1], p[i3 + 2]), true); continue; } }
       if (this.hitT[i] > 0) this.hitT[i] -= dt;
       cx += p[i3]; cy += p[i3 + 1]; cz += p[i3 + 2]; m++;
     }
@@ -157,7 +190,7 @@ export class Flock {
     let r2 = 0;
     for (let i = 0; i < n; i++) if (this.alive[i]) { const i3 = i * 3, dx = p[i3] - this.center.x, dy = p[i3 + 1] - this.center.y, dz = p[i3 + 2] - this.center.z; r2 = Math.max(r2, dx * dx + dy * dy + dz * dz); }
     this.radius = Math.sqrt(r2) + 6;
-    if (this.alive_n < 3) { for (let i = 0; i < n; i++) if (this.alive[i]) { this.kill(i); w.onDie(tv.set(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]), true); } this.dispose(); }
+    if (this.alive_n < Math.max(3, Math.ceil(this.n0 * 0.18))) { for (let i = 0; i < n; i++) if (this.alive[i]) { this.kill(i); w.onDie(tv.set(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]), this); } this.dispose(); }
   }
   // draw: orient each mote along its velocity
   sync() {
@@ -176,10 +209,11 @@ export class Flock {
     }
     this.mesh.instanceMatrix.needsUpdate = true; this.glowGeo.attributes.position.needsUpdate = true;
     // brighter in the dark, dimmer (and singed) in the sun
-    this.glow.material.color.copy(this.glowCol).multiplyScalar(1.15 - this.burn * 0.55);
+    // the spear brightens as it gathers
+    this.glow.material.color.copy(this.glowCol).multiplyScalar(this.stream && !this.stream.launched ? 1.25 + Math.sin(this.t * 30) * 0.15 : 1);
   }
   // segment prev -> p (a bolt) against the motes; returns the index hit or -1
-  hitSegment(a, b, pad = 2.6) {
+  hitSegment(a, b, pad = 4) {
     if (this.dead) return -1;
     // reject whole flock first
     const ab = tv.copy(b).sub(a), L2 = Math.max(1e-6, ab.lengthSq());

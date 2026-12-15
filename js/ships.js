@@ -7,7 +7,7 @@ const C = (r, g, b) => new THREE.Color(r, g, b);
 export const SHIPS = {
   interceptor: {
     name: 'Hodbin', model: 's_hodbin', len: 26, rotY: Math.PI, radius: 8,
-    hull: 140, shield: 90, shieldRegen: 20, shieldDelay: 3,
+    hull: 140, shield: 90, shieldRegen: 10, shieldDelay: 4.5,
     turn: 1.5, rollRate: 2.1, accel: 1.25,
     cruise: 170, boost: 430, brake: 45, strafe: 50, boostDrain: 0.26, boostRegen: 0.2,
     warp: 2600,
@@ -30,7 +30,7 @@ export const ENEMIES = {
   fighter: {
     name: 'Fighter', model: 'e_fighter', len: 14, rotY: Math.PI, radius: 6.5,
     hp: 95, speed: 240, turn: 1.6, score: 30,
-    gun: { rate: 0.55, burst: 7, gap: 0.08, dmg: 7, speed: 620, spread: 0.018, range: 1200, cone: 0.16, life: 2.2, color: C(6, 2.2, 4.5), len: 9, w: 0.6 },
+    gun: { rate: 0.32, burst: 4, gap: 0.12, dmg: 5, speed: 520, spread: 0.035, range: 1200, cone: 0.16, life: 2.2, color: C(6, 2.2, 4.5), len: 9, w: 0.6 },
     trail: C(1.6, 0.5, 1.3), trailW: 1.1, engine: [0, 0.5, 5.2],
   },
 };
