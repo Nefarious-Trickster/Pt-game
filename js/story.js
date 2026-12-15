@@ -293,7 +293,7 @@ export class Story {
       await this.until(() => s.throttleAct > 0.05 || f.alignError() < 4);
       await this.until(() => s.throttleAct > 0.3);
       this.hint(null);
-      await this.until(() => f.range() < 1600);
+      await this.until(() => f.range() < 3000);
     });
 
     // ------------------------------------------------------------- the Seam: a gap in the rings
@@ -303,7 +303,7 @@ export class Story {
       f.target = { name: 'Through the Seam', pos: POS.seamBelow };
       this.obj('Thread the Seam. Ease off the throttle.');
       g.audio.setMood('tension', 4);
-      this.tick = () => { g.maxThrottle = f.ringHazard ? 0.18 : null; };
+      this.tick = () => { g.maxThrottle = f.ringHazard ? 0.18 : 0.45; };
       await this.until(() => f.ringHazard);
       this.hint('Thrust is held at 18% inside the ring');
       await this.wait(6);
