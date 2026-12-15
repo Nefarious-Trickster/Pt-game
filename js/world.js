@@ -120,7 +120,7 @@ export class World {
     });
     const sky = new THREE.Mesh(geo, mat);
     sky.renderOrder = -1000; sky.frustumCulled = false;
-    this.skyMat = mat;
+    this.skyMat = mat; this.skyMesh = sky;
     this.sky.add(sky);
 
     // stars: the real catalogue (ESA Hipparcos + Tycho-2, from NASA HEASARC), each one a crisp point at its

@@ -47,7 +47,9 @@ function glowTexture() {
 export class Flock {
   constructor(scene, n, center, { hue = 0.47, speed = 230, hp = 10, aggression = 1 } = {}) {
     this.scene = scene; this.n = n; this.speed = speed; this.aggr = aggression;
-    this.mesh = new THREE.InstancedMesh(proto.geo, proto.mat, n);
+    // each flock glows its own colour (the ring's swarm is teal; others burn warmer)
+    const mat = proto.mat.clone(); mat.emissive = new THREE.Color().setHSL(hue, 0.78, 0.5).multiplyScalar(1.15);
+    this.mesh = new THREE.InstancedMesh(proto.geo, mat, n);
     this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage); this.mesh.frustumCulled = false;
     this.mesh.castShadow = false;
     const col = new THREE.Color().setHSL(hue, 0.8, 0.6);
@@ -250,6 +252,6 @@ export class Flock {
   kill(i) { if (!this.alive[i]) return; this.alive[i] = 0; this.alive_n--; }
   dispose() {
     if (this.dead) return; this.dead = true;
-    this.scene.remove(this.mesh, this.glow); this.mesh.dispose(); this.glowGeo.dispose(); this.glow.material.dispose();
+    this.scene.remove(this.mesh, this.glow); this.mesh.material.dispose(); this.mesh.dispose(); this.glowGeo.dispose(); this.glow.material.dispose();
   }
 }

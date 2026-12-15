@@ -57,8 +57,10 @@ button{font-family:var(--mono);cursor:pointer}
 .d-head{font-family:var(--serif);font-weight:300;font-size:min(7vw,60px);letter-spacing:.34em;padding-left:.34em;color:#ffd6c8}
 .d-stats{display:flex;gap:46px;justify-content:center;margin:28px 0 34px;font-size:10px;letter-spacing:.3em;color:var(--dim)}
 .d-stats b{display:block;font-family:var(--serif);font-weight:300;font-size:36px;letter-spacing:.06em;color:#f1ece2;margin-top:6px}
-#d-again,#d-boss,#w-again,#w-stay{background:none;border:1px solid rgba(255,255,255,.4);color:#fff;padding:13px 40px;font-size:13px;letter-spacing:.24em}
-#d-again:hover,#d-boss:hover,#w-again:hover,#w-stay:hover{background:rgba(255,255,255,.08)}
+#won.final #w-jump,#won.final .w-hint{display:none}
+#w-jump{border-color:rgba(190,230,255,.8)!important;color:#e6f6ff!important}
+#d-again,#d-boss,#w-again,#w-stay,#w-jump{background:none;border:1px solid rgba(255,255,255,.4);color:#fff;padding:13px 40px;font-size:13px;letter-spacing:.24em}
+#d-again:hover,#d-boss:hover,#w-again:hover,#w-stay:hover,#w-jump:hover{background:rgba(255,255,255,.08)}
 .d-hint{margin-top:14px;font-size:10px;letter-spacing:.2em;color:var(--dim)}
 body:not(.playing) #topbar,body:not(.playing) #keys,body:not(.playing) #hudcv{display:none}
 #keys{transition:opacity 2s} body.playing.settled #keys{opacity:.0}

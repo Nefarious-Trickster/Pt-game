@@ -71,6 +71,9 @@ const TRACKS = {
   light: ['sb_race_the_sun', 'sb_helios', 'sb_starfire', 'sb_terminus', 'sb_catalyst'],
   shadow: ['sb_eyes_in_the_void', 'sb_nightfall', 'sb_emergent'],
   boss: ['sb_goliath'],
+  // the nebula: arriving, and fighting in it
+  nebula: ['sb_luminance', 'sb_penumbra'],
+  nebula_fight: ['sb_hyperion', 'sb_ignis', 'sb_sentinel'],
   victory: ['sb_victor_lux'],
   silence: [],
 };

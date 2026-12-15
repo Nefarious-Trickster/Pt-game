@@ -17,6 +17,7 @@ import { Sfx } from './sfx.js';
 import { Flock, loadMote } from './swarm.js';
 import { Leviathan, loadLeviathan, BOSS_SCALE } from './boss.js';
 import { buildDef, offer, ROMAN, UPGRADES } from './upgrades.js';
+import { Nebula, STAR_DIR } from './nebula.js';
 
 const $ = s => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -67,12 +68,14 @@ class Game {
     // the ring's rocks as collision spheres in arena space (the tumble only turns them)
     const list = [];
     for (const im of this.world.debris) for (const d of im.userData.data) list.push({ p: d.p.clone().sub(ARENA), r: 1.05 * Math.max(d.s.x, d.s.y, d.s.z) });
-    this.rocks = new Rocks(list);
+    this.rocks = this.ringRocks = new Rocks(list);
+    this.sector = 1;
     const env = this.world.hwEnv;
     const def = SHIPS.interceptor;
     const ek = Object.keys(ENEMIES);
     const [pm, , lev, ...em] = await Promise.all([shipModel(def.model, def.len, def.rotY, env), loadMote(), loadLeviathan(), ...ek.map(k => shipModel(ENEMIES[k].model, ENEMIES[k].len, ENEMIES[k].rotY, env))]);
     this.levParts = lev;
+    this.nebula = new Nebula(this.scene, this.world.sky, this.world.debris);
     this._mcache = Object.fromEntries(ek.map((k, i) => [k, em[i]]));
     this.sunI0 = this.world.sun.intensity;
     this.player = new Pilot(this.scene, def, pm.clone());
@@ -143,8 +146,8 @@ class Game {
       this.keys[e.code] = true;
       if (e.code === 'Space' && this.state === 'play') e.preventDefault();
       if (e.code === 'KeyP' || (e.code === 'Escape' && this.paused)) this.pause(!this.paused);
-      if ((e.code === 'KeyR' || e.code === 'Enter') && this.state === 'dead' && this.deadT > 1.5) this.restart(false, !!(this.ck && this.boss));
-      if (e.code === 'KeyC' && this.state === 'play' && !this.paused && !e.repeat) this.setWarp(!this.warp);
+      if ((e.code === 'KeyR' || e.code === 'Enter') && this.state === 'dead' && this.deadT > 1.5) this.restart(false, !!this.ck);
+      if (e.code === 'KeyC' && this.state === 'play' && !this.paused && !e.repeat) { if (this.won && this.sector === 1 && !this.boss) this.jump(); else if (!this.jumpT) this.setWarp(!this.warp); }
       if (e.code === 'KeyX' && this.state === 'play') this.railHeld = true;
       if (this.picking && /^Digit[123]$/.test(e.code)) this.choose(+e.code.slice(5) - 1);
     });
@@ -158,6 +161,7 @@ class Game {
     $('#d-again').addEventListener('click', () => this.restart());
     $('#d-boss').addEventListener('click', () => this.restart(false, true));
     $('#w-again').addEventListener('click', () => this.restart());
+    $('#w-jump').addEventListener('click', () => this.jump());
     $('#w-stay').addEventListener('click', () => { $('#won').classList.remove('on'); this.wonShown = false; this.hadLock = false; this.lock(); });
     this.sens = 1;
   }
@@ -204,6 +208,13 @@ class Game {
     this.audio.setMood('light', first ? 4 : 2);
     this.warp = false; this.railK = 0; this.railCool = 0; this.passT = 0;
     this.lock();
+    this.jumpT = 0;
+    if (atBoss && this.ck && this.ck.sector === 2) {
+      this.score = this.ck.score; this.kills = this.ck.kills; this.runT = this.ck.runT; $('#score').textContent = this.score;
+      this.arrive(true);
+      return;
+    }
+    if (this.sector !== 1) this.setSector(1);
     if (atBoss && this.ck) {
       // the checkpoint: straight back to the leviathan, with the score you brought to it
       this.wave = 3; this.clearedWave = 3; this.pickedWave = 3; this.waveT = 2; this.score = this.ck.score; this.kills = this.ck.kills; this.runT = this.ck.runT;
@@ -222,6 +233,7 @@ class Game {
     this.wave++;
     const n = this.wave, P = this.player;
     if (n === 4 && !this.won) return this.spawnBoss();
+    if (this.sector === 2) return this.nebulaWave(n - 4);
     const flocks = n >= 3 ? 2 : 1, size = [0, 40, 50, 40][Math.min(3, n)] || 46, fighters = n >= 2 ? Math.min(4, n - 1) : 0, drones = 0;
     this.fireScale = Math.max(0.8, 1 - n * 0.04);
     this.banner('WAVE ' + n, flocks > 1 ? flocks + ' swarms rising' : 'The swarm is rising');
@@ -305,12 +317,66 @@ class Game {
     for (const f of this.flocks) for (let i = 0; i < f.n; i++) if (f.alive[i]) this.killMote(f, i, true);
     this.audio.setMood('victory', 2.5);
     this.score += 2500; $('#score').textContent = this.score;
-    setTimeout(() => {
-      if (!this.won || this.player.dead) return;
-      $('#w-score').textContent = this.score; $('#w-kills').textContent = this.kills;
-      $('#w-time').textContent = Math.floor(this.runT / 60) + ':' + String(Math.floor(this.runT % 60)).padStart(2, '0');
-      $('#won').classList.add('on'); this.wonShown = true; this.firing = false; document.exitPointerLock && document.exitPointerLock();
-    }, 5000);
+    setTimeout(() => this.showWon(false), 5000);
+  }
+  // ---- sectors: 1 the ring of the gas giant, 2 the shell of a dying star
+  setSector(n) {
+    this.sector = n;
+    const W = this.world, neb = n === 2;
+    W.root.visible = !neb; W.skyMesh.visible = !neb; W.setDebris(!neb);
+    this.nebula.show(neb);
+    this.rocks = neb ? (this._nebRocks || (this._nebRocks = new Rocks(this.nebula.rockList, 320))) : this.ringRocks;
+    W.sun.color.set(neb ? 0xdbe6ff : 0xfff1de);
+    W.planetshine.color.set(neb ? 0x8c5440 : 0x6a7c90); W.planetshine.groundColor.set(neb ? 0x123040 : 0x1b130d); W.planetshine.intensity = neb ? 0.32 : 0.12;
+    this.light = 1;
+  }
+  get sunDir() { return this.sector === 2 ? STAR_DIR : SUN_DIR; }
+  // the jump: cruise spools to full, the sky whites out, and you come out somewhere else
+  jump() {
+    if (this.jumpT > 0 || this.sector !== 1) return;
+    $('#won').classList.remove('on'); this.wonShown = false;
+    this.jumpT = 3.2; this.warp = true;
+    this.sfx.play('techrise', { vol: 0.6, rate: 0.6 }); this.sfx.play('vortex', { vol: 1, rate: 0.75 });
+    setTimeout(() => this.sfx.play('vortex', { vol: 0.8, rate: 1.2 }), 1400);
+    this.audio.setMood('silence', 2.5);
+    this.hadLock = false; this.lock();
+  }
+  arrive(fromCk) {
+    const P = this.player;
+    this.setSector(2);
+    for (const f of this.flocks) f.dispose(); this.flocks = [];
+    for (const e of this.enemies) e.dispose(); this.enemies = [];
+    if (this.boss) { this.boss.dispose(); this.boss = null; }
+    this.bolts.clear();
+    const sp = V(0, 0, 0), q = new THREE.Quaternion().setFromRotationMatrix(tm.lookAt(sp, STAR_DIR.clone().add(V(0, 0.15, 0)), V(0, 1, 0)));
+    const hull = P.hull, shield = P.shield;
+    P.reset(sp, q); this.camQ.copy(P.aim);
+    if (!fromCk) { P.hull = hull; P.shield = shield; P.warpK = 1; P.vel.multiplyScalar(6); }
+    this.warp = false; this.jumpT = 0; this.won = false;
+    this.wave = 4; this.clearedWave = 4; this.pickedWave = fromCk ? 4 : 0; this.waveT = fromCk ? 5 : 16;
+    this.grade.uniforms.uFlash.value = fromCk ? 0 : 0.9;
+    this.audio.setMood('nebula', fromCk ? 2 : 1.5);
+    if (!fromCk) {
+      this.sfx.play('humdown', { vol: 0.7, rate: 0.7 }); this.sfx.play('boom2', { vol: 0.4, rate: 0.4 });
+      this.shake = Math.max(this.shake, 0.8);
+      setTimeout(() => this.banner('THE DYING STAR', 'NGC 3132', 5), 1200);
+      this.ck = { sector: 2, score: this.score, kills: this.kills, runT: this.runT, picks: this.picks.slice() };
+    }
+  }
+  // the end of the road, for now: the shell is quiet too
+  finale() {
+    this.won = true;
+    this.audio.setMood('victory', 2.5);
+    this.score += 4000; $('#score').textContent = this.score;
+    setTimeout(() => this.showWon(true), 3500);
+  }
+  showWon(final) {
+    if (!this.won || this.player.dead) return;
+    $('#w-score').textContent = this.score; $('#w-kills').textContent = this.kills;
+    $('#w-time').textContent = Math.floor(this.runT / 60) + ':' + String(Math.floor(this.runT % 60)).padStart(2, '0');
+    $('#won').classList.toggle('final', !!final);
+    $('#won .d-head').textContent = final ? 'THE STAR IS QUIET' : 'THE SEAM IS QUIET';
+    $('#won').classList.add('on'); this.wonShown = true; this.firing = false; document.exitPointerLock && document.exitPointerLock();
   }
   // refit: one of three, between waves; time stands still while you choose
   showPick() {
@@ -353,6 +419,22 @@ class Game {
     this.fx.flashes.add(p, { size: r * 0.5, grow: 3, life: 0.35, color: new THREE.Color(0.8, 1.8, 4), ring: true });
     this.fx.flashes.add(p, { size: r * 0.4, grow: 0.5, life: 0.25, color: new THREE.Color(1.2, 2.2, 4.5) });
     if (n) this.sfx.play('boom2', { vol: 0.45, rate: 1.5 });
+  }
+  // the nebula's swarm burns warmer, and hunts in packs
+  nebulaWave(k) {
+    const P = this.player;
+    if (k === 1) this.audio.setMood('nebula_fight', 3);
+    const flocks = [1, 2, 2][k - 1], size = [42, 32, 40][k - 1], fighters = [2, 2, 3][k - 1];
+    this.fireScale = 0.85;
+    this.banner('WAVE ' + k, flocks > 1 ? flocks + ' swarms rising' : 'The swarm is rising');
+    for (let fi = 0; fi < flocks; fi++) {
+      const dir = P.forward.clone().applyAxisAngle(V(0, 1, 0), (fi - (flocks - 1) / 2) * 1.3 + (Math.random() - 0.5) * 0.5).normalize();
+      const c = P.pos.clone().addScaledVector(dir, 2400 + Math.random() * 1200);
+      this.flocks.push(new Flock(this.scene, size, c, { hue: [0.05, 0.96, 0.08][fi % 3], speed: 225 + 5 * k, aggression: 0.8 + 0.08 * k }));
+    }
+    this.sfx.play('insectoid', { vol: 0.55, rate: 0.75 }); setTimeout(() => this.sfx.play('roar', { vol: 0.35, rate: 0.7, lp: 1800 }), 700);
+    const c = P.pos.clone().addScaledVector(P.forward.clone().applyAxisAngle(V(0, 1, 0), (Math.random() - 0.5) * 2), 2800);
+    for (let i = 0; i < fighters; i++) this.spawnQ.push({ t: 1 + i * 0.4, type: 'fighter', pos: c.clone().add(new THREE.Vector3().randomDirection().multiplyScalar(80)) });
   }
   // the mother of the swarm: wakes far out, ahead, and comes to you
   spawnBoss() {
@@ -515,7 +597,8 @@ class Game {
     this.state = 'dead'; this.deadT = 0; this.firing = false;
     this.audio.setMood('awe', 3);
     setTimeout(() => {
-      $('#dead').classList.toggle('boss', !!this.ck && !!this.boss);
+      $('#dead').classList.toggle('boss', !!this.ck);
+      $('#d-boss').textContent = this.ck && this.ck.sector === 2 ? 'Back to the nebula' : 'Face it again';
       $('#d-wave').textContent = this.wave; $('#d-score').textContent = this.score; $('#d-kills').textContent = this.kills;
       $('#dead').classList.add('on'); document.exitPointerLock && document.exitPointerLock();
     }, 1800);
@@ -625,11 +708,25 @@ class Game {
         if (vn < 0) { P.vel.addScaledVector(n, -vn * 1.6); this.hurt(Math.min(25, -vn * 0.1), null); }
       }
       // out of the arena: the hull can't take the ring's radiation for long
-      const off = tv.copy(P.pos).add(ARENA).length();
-      this.outside = off > 36000;
-      // a current pulls you back in rather than killing you
-      if (this.outside) P.vel.addScaledVector(tv.normalize(), -Math.min(400, (off - 36000) * 0.2 + 60) * dt);
-      if (tv.copy(P.pos).add(ARENA).length() < PLANET_R * 1.01) this.hurt(999, null);
+      if (this.sector === 2) {
+        // the shell has no planet; the bubble around the knots is the arena
+        const off = P.pos.length();
+        this.outside = off > 16000;
+        if (this.outside) P.vel.addScaledVector(tv.copy(P.pos).normalize(), -Math.min(400, (off - 16000) * 0.2 + 60) * dt);
+      } else {
+        const off = tv.copy(P.pos).add(ARENA).length();
+        this.outside = off > 36000;
+        // a current pulls you back in rather than killing you
+        if (this.outside) P.vel.addScaledVector(tv.normalize(), -Math.min(400, (off - 36000) * 0.2 + 60) * dt);
+        if (tv.copy(P.pos).add(ARENA).length() < PLANET_R * 1.01) this.hurt(999, null);
+      }
+      // the jump: spool, white out, arrive
+      if (this.jumpT > 0) {
+        this.warp = true; this.jumpT -= dt;
+        this.shake = Math.max(this.shake, 0.15 + 0.5 * Math.max(0, 1 - this.jumpT / 1.5));
+        if (this.jumpT < 0.7) this.grade.uniforms.uFlash.value = Math.max(this.grade.uniforms.uFlash.value, 1 - this.jumpT / 0.7);
+        if (this.jumpT <= 0) this.arrive(false);
+      }
       // collisions with enemies
       for (const e of this.enemies) if (!e.dead && e.pos.distanceTo(P.pos) < e.def.radius + P.def.radius * 0.7) { this.hurt(e.type === 'fighter' ? 40 : 20, e.vel); this.kill(e); }
     } else if (this.state === 'dead') this.deadT += dt;
@@ -643,15 +740,16 @@ class Game {
       this.flocks = this.flocks.filter(f => !f.dead);
       if (this.enemies.length === 0 && this.flocks.length === 0 && this.spawnQ.length === 0 && !this.spawnPending && !this.boss && !this.won) {
         // a cleared wave patches the ship up: full shields, some hull back
-        if (this.wave > 0 && this.clearedWave !== this.wave) {
+        if (this.wave === 7 && this.clearedWave !== 7) { this.clearedWave = 7; this.finale(); }
+        else if (this.wave > 0 && this.clearedWave !== this.wave) {
           this.clearedWave = this.wave; this.waveT = 6;
           P.shield = P.def.shield; P.hull = Math.min(P.def.hull, P.hull + P.def.hull * 0.45);
-          this.banner('WAVE ' + this.wave + ' CLEARED', 'Shields restored · hull patched', 3);
+          this.banner('WAVE ' + (this.wave > 4 ? this.wave - 4 : this.wave) + ' CLEARED', 'Shields restored · hull patched', 3);
           this.sfx.play('techrise', { vol: 0.4, rate: 0.7 });
         }
         this.waveT -= dt;
-        if (this.wave > 0 && this.wave < 4 && this.pickedWave !== this.wave && this.waveT < 3) { this.pickedWave = this.wave; this.showPick(); }
-        if (this.waveT <= 0) { this.nextWave(); this.waveT = 4; }
+        if (this.wave > 0 && this.wave !== 7 && this.pickedWave !== this.wave && this.waveT < 3) { this.pickedWave = this.wave; this.showPick(); }
+        if (this.waveT <= 0 && !this.won) { this.nextWave(); this.waveT = 4; }
       }
     }
     // ---- enemies
@@ -698,7 +796,7 @@ class Game {
       if (this.boss && this.boss.dead) this.boss = null;
     }
     // ---- sunlight: the ship drinks it; the planet's shadow starves it
-    if (this.state === 'play') {
+    if (this.state === 'play' && this.sector === 1) {
       const lit = this.sunlit(P.pos);
       this.light += (lit - this.light) * (1 - Math.exp(-1.6 * dt));
       const mood = this.audio.mood;
@@ -795,7 +893,8 @@ class Game {
 
     // ---- world around the arena
     this.world.update(dt, ARENA, IDQ, cam);
-    const sunDir = SUN_DIR;
+    if (this.sector === 2) this.nebula.update(dt);
+    const sunDir = this.sunDir;
     this.world.sun.position.copy(P.pos).addScaledVector(sunDir, 80); this.world.sun.target.position.copy(P.pos);
     this.world.sun.target.updateMatrixWorld();
     this.world.dust.position.copy(cam.position); this.world.dustMat.uniforms.uOff.value.copy(cam.position);
@@ -827,16 +926,17 @@ class Game {
     this.hud.draw(dt, this);
   }
   _sunFlare(dt) {
-    const cam = this.camera, sunDir = SUN_DIR, camDir = tv.set(0, 0, -1).applyQuaternion(cam.quaternion);
+    const cam = this.camera, sunDir = this.sunDir, camDir = tv.set(0, 0, -1).applyQuaternion(cam.quaternion);
     let vis = 0;
     if (sunDir.dot(camDir) > 0.2) {
       const p = tv2.copy(cam.position).addScaledVector(sunDir, 1e5).project(cam);
       if (Math.abs(p.x) < 1.1 && Math.abs(p.y) < 1.1) {
         vis = 1 - Math.max(0, Math.max(Math.abs(p.x), Math.abs(p.y)) - 0.85) / 0.25;
-        if (this.world.occludesSun(tv.copy(cam.position).add(ARENA))) vis = 0;
+        if (this.sector === 1 && this.world.occludesSun(tv.copy(cam.position).add(ARENA))) vis = 0;
         this.grade.uniforms.uSun.value.set(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5);
       }
     }
+    if (this.sector === 2) vis *= 0.45;
     const u = this.grade.uniforms.uSunVis; u.value += (Math.max(0, vis) - u.value) * Math.min(1, dt * 8);
   }
   // dynamic resolution: hold a smooth frame rate by trading render resolution
