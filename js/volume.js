@@ -159,7 +159,8 @@ const VOL_FRAG = `
       if (shapeN(ro + rd * (t + dt * 0.5)) > 0.0) dt = max(14.0, t * 0.028);
       float seg = min(dt, tMax - t);
       vec3 p = ro + rd * (t + seg * j);
-      float d = dens(p, smoothstep(140.0, 520.0, seg));
+      // clear right around the camera, so your own ship is never veiled by the dust it's flying through
+      float d = dens(p, smoothstep(140.0, 520.0, seg)) * smoothstep(20.0, 95.0, t + seg * j);
       // thin luminous gas everywhere: what makes far columns melt into the glow (aerial perspective)
       float sh = uHaze, sigma = sh;
       vec3 col = uHazeCol;

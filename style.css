@@ -15,6 +15,25 @@ button{font-family:var(--mono);cursor:pointer}
 .s-inner{text-align:center}
 .s-title{font-family:var(--serif);font-weight:300;font-size:min(8vw,118px);letter-spacing:.42em;padding-left:.42em;color:#f1ece2;text-shadow:0 0 60px rgba(255,210,160,.25)}
 .s-sub{font-family:var(--serif);font-style:italic;font-size:22px;letter-spacing:.14em;color:#b9b2a5;margin-top:4px}
+/* level select */
+.s-levels{display:flex;gap:28px;justify-content:center;margin-top:30px;opacity:0;pointer-events:none;transition:opacity 1.2s}
+.s-levels.ready{opacity:1;pointer-events:auto}
+.lvl{position:relative;width:min(34vw,380px,calc(26vh*1.778));aspect-ratio:16/9;padding:0;background:#05080a;border:1px solid rgba(240,235,225,.22);overflow:hidden;cursor:pointer;text-align:left;transition:border-color .4s,transform .5s}
+.lvl img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.72;transition:opacity .5s,transform 1.6s}
+.lvl::after{content:"";position:absolute;inset:0;background:linear-gradient(to top,rgba(0,0,0,.85),rgba(0,0,0,0) 62%)}
+.lvl:hover{border-color:rgba(240,235,225,.75)}
+.lvl:hover img{opacity:1;transform:scale(1.04)}
+.lvl.here{border-color:rgba(255,205,150,.7)}
+.lvl>div{position:absolute;left:20px;z-index:1}
+.l-num{bottom:64px;font-family:var(--mono);font-size:11px;letter-spacing:.3em;color:rgba(255,215,170,.85)}
+.l-name{bottom:30px;font-family:var(--serif);font-weight:300;font-size:30px;letter-spacing:.22em;color:#f1ece2;text-transform:uppercase}
+.l-sub{bottom:14px;font-family:var(--mono);font-size:10px;letter-spacing:.16em;color:#9aa3a5}
+#s-back{display:none;margin-top:26px;background:none;border:1px solid rgba(255,255,255,.3);color:#ddd;padding:9px 30px;font-family:var(--mono);font-size:11px;letter-spacing:.24em}
+#start.menu #s-back{display:inline-block}
+#start.menu{z-index:80;background:radial-gradient(ellipse at center,rgba(2,6,14,.7),rgba(0,0,0,.9))}
+#start.menu .s-title{font-size:min(6vw,72px)}
+.to-levels{background:none;border:1px solid rgba(255,255,255,.4);color:#fff;padding:13px 40px;font-size:13px;letter-spacing:.24em}
+.to-levels:hover{background:rgba(255,255,255,.08)}
 #s-go{margin-top:48px;background:none;border:1px solid rgba(240,235,225,.35);color:#f1ece2;padding:14px 46px;font-family:var(--serif);font-size:20px;letter-spacing:.3em;transition:all .4s;opacity:0;pointer-events:none}
 #s-go.ready{opacity:1;pointer-events:auto}
 #s-go:hover{background:rgba(240,235,225,.08);border-color:#f1ece2;letter-spacing:.38em}
@@ -33,6 +52,7 @@ button{font-family:var(--mono);cursor:pointer}
 .go-sub{margin:14px 0 30px;color:var(--dim);font-size:13px;letter-spacing:.1em}
 
 .credits{position:absolute;left:50%;bottom:18px;transform:translateX(-50%);width:min(92vw,980px);text-align:center;font:10px/1.55 'IBM Plex Mono',monospace;color:rgba(230,225,215,.38);letter-spacing:.02em;pointer-events:none;max-height:22vh;overflow:hidden}
+@media (max-height:820px){.credits{font-size:9px;line-height:1.42}}
 #pause .credits{position:static;transform:none;margin:22px auto 0;width:min(80vw,640px);max-height:none}
 
 

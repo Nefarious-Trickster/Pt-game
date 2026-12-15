@@ -42,17 +42,18 @@ export class Nebula {
           c *= mix(0.55, 1.0, smoothstep(0.05, 0.4, length(q)));
           gl_FragColor = vec4(c * fall, 1.0);
         }`,
-      blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, transparent: true,
+      blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, transparent: false,
     }));
     bd.position.copy(STAR_DIR).multiplyScalar(D); bd.lookAt(0, 0, 0); bd.rotateZ(0.35);
     bd.renderOrder = -998; bd.frustumCulled = false;
     this.skyGrp.add(bd);
+    // (all of the sky draws in the opaque pass, first, by renderOrder: it never paints over a ship)
     // the white dwarf itself: the light everything here is lit by
-    const star = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTexture(), color: new THREE.Color(2.4, 2.9, 4.2), blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, toneMapped: false }));
+    const star = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTexture(), color: new THREE.Color(2.4, 2.9, 4.2), blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, toneMapped: false, transparent: false }));
     star.position.copy(STAR_DIR).multiplyScalar(D * 0.99); star.scale.setScalar(D * 0.012); star.renderOrder = -997;
     this.skyGrp.add(star);
     // and its soft blue halo, lighting the inner shell
-    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTexture(), color: new THREE.Color(0.05, 0.075, 0.15), blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, toneMapped: false }));
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTexture(), color: new THREE.Color(0.05, 0.075, 0.15), blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, toneMapped: false, transparent: false }));
     halo.position.copy(star.position); halo.scale.setScalar(D * 0.07); halo.renderOrder = -997.5;
     this.skyGrp.add(halo);
 
@@ -76,7 +77,7 @@ export class Nebula {
           c *= 0.55 + 1.6 * pow(toward, 3.0);
           gl_FragColor = vec4(c, 1.0);
         }`,
-      side: THREE.BackSide, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, transparent: true,
+      side: THREE.BackSide, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending, transparent: false,
     }));
     fog.renderOrder = -999.5; fog.frustumCulled = false;
     this.skyGrp.add(fog);

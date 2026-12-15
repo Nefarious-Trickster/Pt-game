@@ -150,7 +150,7 @@ class Game {
       this.keys[e.code] = true;
       if (e.code === 'Space' && this.state === 'play') e.preventDefault();
       if (e.code === 'KeyP' || (e.code === 'Escape' && this.paused)) this.pause(!this.paused);
-      if ((e.code === 'KeyR' || e.code === 'Enter') && this.state === 'dead' && this.deadT > 1.5) this.restart(false, !!this.ck);
+      if ((e.code === 'KeyR' || e.code === 'Enter') && this.state === 'dead' && this.deadT > 1.5) { if (this.ck) this.restart(false, true); else this.retry(); }
       if (e.code === 'KeyC' && this.state === 'play' && !this.paused && !e.repeat) { if (this.won && this.sector === 1 && !this.boss) this.jump(); else if (!this.jumpT) this.setWarp(!this.warp); }
       if (e.code === 'KeyX' && this.state === 'play') this.railHeld = true;
       if (this.picking && /^Digit[123]$/.test(e.code)) this.choose(+e.code.slice(5) - 1);
@@ -162,9 +162,10 @@ class Game {
     $('#v-sfx').addEventListener('input', e => this.audio.setSfxVolume(+e.target.value));
     $('#v-sens').addEventListener('input', e => { this.sens = +e.target.value; });
     $('#v-q').addEventListener('change', e => this.setQuality(e.target.value));
-    $('#d-again').addEventListener('click', () => this.restart());
+    $('#d-again').addEventListener('click', () => this.retry());
     $('#d-boss').addEventListener('click', () => this.restart(false, true));
-    $('#w-again').addEventListener('click', () => this.restart());
+    $('#w-again').addEventListener('click', () => this.retry());
+    for (const id of ['#p-levels', '#d-levels', '#w-levels']) $(id).addEventListener('click', () => this.showLevels());
     $('#w-jump').addEventListener('click', () => this.jump());
     $('#w-stay').addEventListener('click', () => { $('#won').classList.remove('on'); this.wonShown = false; this.hadLock = false; this.lock(); });
     this.sens = 1;
@@ -179,7 +180,7 @@ class Game {
   }
 
   // ---------------------------------------------------------------- run flow
-  async begin() {
+  async begin(level = 1) {
     await this.ready;
     this.audio.init(); this.audio.resume();
     this.sfx.load().then(() => {
@@ -190,7 +191,37 @@ class Game {
     this.state = 'play'; this.playing = true;
     document.body.classList.add('playing'); setTimeout(() => document.body.classList.add('settled'), 30000);
     this.lock();
-    this.restart(true);
+    this.startLevel(level, true);
+  }
+  // ---- levels: I the ring, II the veil
+  startLevel(level, first) {
+    this.level = level;
+    if (level === 2) {
+      this.restart(false);
+      // starting cold in the Veil: three refits to make up for the ring you skipped
+      this.bonusPicks = 2;
+      this.arrive(false);
+    } else { this.bonusPicks = 0; this.restart(first); }
+  }
+  retry() { this.startLevel(this.level || 1); }
+  showLevels() {
+    this.inMenu = true; this.firing = false; this.railHeld = false; this.keys = {};
+    for (const id of ['#pause', '#dead', '#won', '#pick']) $(id).classList.remove('on');
+    this.paused = false; this.wonShown = false; this.picking = false;
+    const s = $('#start'); s.style.display = ''; s.classList.add('menu'); s.classList.remove('out');
+    document.querySelectorAll('.lvl').forEach(b => b.classList.toggle('here', +b.dataset.level === this.level));
+    this.hadLock = false; document.exitPointerLock && document.exitPointerLock();
+  }
+  hideLevels() {
+    this.inMenu = false;
+    const s = $('#start'); s.classList.add('out'); setTimeout(() => { if (!this.inMenu) s.style.display = 'none'; }, 900);
+    this.audio.ctx && this.audio.ctx.resume(); this.audio.rec && this.audio.rec.el.play().catch(() => {});
+    if (this.state === 'dead') $('#dead').classList.add('on'); else { this.hadLock = false; this.lock(); }
+  }
+  pickLevel(level) {
+    this.hideLevels();
+    this.startLevel(level);
+    this.hadLock = false; this.lock();
   }
   restart(first, atBoss) {
     for (const e of this.enemies) e.dispose();
@@ -447,6 +478,8 @@ class Game {
       box.appendChild(c);
     });
     this.picking = true; this.firing = false; this.railHeld = false; this.keys = {};
+    $('#pick .pk-head').textContent = this.bonusPicks > 0 || this._bonusRun ? 'REFIT · ' + (3 - this.bonusPicks) + ' OF 3' : 'REFIT';
+    this._bonusRun = this.bonusPicks > 0;
     $('#banner').classList.remove('on');
     $('#pick').classList.add('on');
     document.exitPointerLock && document.exitPointerLock();
@@ -461,8 +494,9 @@ class Game {
     this.picking = false; $('#pick').classList.remove('on'); this.waveT = Math.max(this.waveT, 2.5);
     this.sfx.play('techrise', { vol: 0.45, rate: 1.1 }); this.sfx.play('rail_charge', { vol: 0.2, rate: 1.6 });
     this.banner('', u.name + (u.max > 1 ? ' ' + ROMAN[u.level] : ''), 1.6);
-    this.hadLock = false; this.lock();
     this.refits();
+    if (this.bonusPicks > 0) { this.bonusPicks--; this.showPick(); return; }
+    this.hadLock = false; this.lock();
   }
   refits() {
     const c = {}; for (const id of this.picks) c[id] = (c[id] || 0) + 1;
@@ -655,10 +689,12 @@ class Game {
     this.shake = 1.2;
     this.state = 'dead'; this.deadT = 0; this.firing = false;
     this.audio.setMood('awe', 3);
+    const deathN = this.deathN = (this.deathN || 0) + 1;
     setTimeout(() => {
+      if (this.state !== 'dead' || this.inMenu || this.deathN !== deathN) return; // retried or left meanwhile
       $('#dead').classList.toggle('boss', !!this.ck);
-      $('#d-boss').textContent = this.ck && this.ck.sector === 2 ? 'Back to the nebula' : 'Face it again';
-      $('#d-wave').textContent = this.wave; $('#d-score').textContent = this.score; $('#d-kills').textContent = this.kills;
+      $('#d-boss').textContent = this.ck && this.ck.sector === 2 ? 'Back to the Veil' : 'Face it again';
+      $('#d-wave').textContent = this.wave > 4 ? this.wave - 4 : this.wave; $('#d-score').textContent = this.score; $('#d-kills').textContent = this.kills;
       $('#dead').classList.add('on'); document.exitPointerLock && document.exitPointerLock();
     }, 1800);
   }
@@ -728,7 +764,7 @@ class Game {
     const raw = this.clock.getDelta();
     // near misses slow time for a moment
     this.slowmo = Math.max(0, (this.slowmo || 0) - raw);
-    const dt = this.paused || this.picking ? 0 : Math.min(0.05, raw) * (this.slowmo > 0 ? 0.35 + 0.65 * (1 - this.slowmo / 0.45) : 1);
+    const dt = this.paused || this.picking || this.inMenu ? 0 : Math.min(0.05, raw) * (this.slowmo > 0 ? 0.35 + 0.65 * (1 - this.slowmo / 0.45) : 1);
     this.time += dt;
     if (this.player) this.step(dt);
     this.grade.uniforms.uTime.value = this.time;
@@ -1031,11 +1067,15 @@ class Game {
 // ---------------------------------------------------------------- boot
 const game = window.game = new Game();
 game.start();
-game.ready.then(() => { $('#s-load').textContent = ''; $('#s-go').classList.add('ready'); }).catch(e => { console.error(e); $('#s-load').textContent = 'failed to load'; });
-$('#s-go').addEventListener('click', e => {
-  if (game.state !== 'menu') return;
-  const btn = e.currentTarget; btn.disabled = true; btn.blur();
-  $('#start').classList.add('out');
-  setTimeout(() => { $('#start').style.display = 'none'; }, 1600);
-  game.begin();
-});
+game.ready.then(() => { $('#s-load').textContent = ''; $('#s-levels').classList.add('ready'); }).catch(e => { console.error(e); $('#s-load').textContent = 'failed to load'; });
+// level select: the first pick launches the game; later, it swaps levels mid-session
+document.querySelectorAll('.lvl').forEach(b => b.addEventListener('click', e => {
+  const level = +b.dataset.level; b.blur();
+  if (game.state === 'menu') {
+    if (game._launching) return; game._launching = true;
+    $('#start').classList.add('out');
+    setTimeout(() => { $('#start').style.display = 'none'; }, 1600);
+    game.begin(level);
+  } else game.pickLevel(level);
+}));
+$('#s-back').addEventListener('click', () => game.hideLevels());
