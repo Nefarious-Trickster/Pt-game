@@ -6,29 +6,31 @@ const C = (r, g, b) => new THREE.Color(r, g, b);
 
 export const SHIPS = {
   interceptor: {
-    name: 'Interceptor', model: 's_interceptor', len: 15, rotY: 0, radius: 5,
-    hull: 100, shield: 70, shieldRegen: 22, shieldDelay: 2.6,
-    turn: 2.4, rollRate: 3.2, accel: 3.0,
-    cruise: 125, boost: 290, brake: 35, strafe: 55, boostDrain: 0.32, boostRegen: 0.22,
-    gun: { rate: 13, dmg: 9, speed: 1250, spread: 0.0035, heat: 0.045, cool: 0.55, life: 1.5, color: C(7, 3.6, 1.1), len: 14, w: 0.32 },
-    muzzles: [[-2.6, -0.35, -6.2], [2.6, -0.35, -6.2]],
-    engines: [[-1.05, 0.55, 6.6], [1.05, 0.55, 6.6]],
-    engineColor: C(1.6, 0.75, 0.32),
-    cam: { back: 24, up: 6.2, look: 70 },
+    name: 'Hodbin', model: 's_hodbin', len: 26, rotY: Math.PI, radius: 8,
+    hull: 140, shield: 90, shieldRegen: 20, shieldDelay: 3,
+    turn: 1.5, rollRate: 2.1, accel: 1.25,
+    cruise: 170, boost: 430, brake: 45, strafe: 50, boostDrain: 0.26, boostRegen: 0.2,
+    warp: 2600,
+    gun: { rate: 9, dmg: 11, speed: 1900, spread: 0.003, heat: 0.04, cool: 0.5, life: 2.2, color: C(6, 4.4, 2.6), len: 26, w: 0.24 },
+    rail: { charge: 0.85, dmg: 140, range: 7000, cool: 2.2, color: C(2.4, 4.2, 9) },
+    muzzles: [[-3.4, -1.2, -12.5], [3.4, -1.2, -12.5]],
+    engines: [[-2.6, 0.6, 12.4], [2.6, 0.6, 12.4]],
+    engineColor: C(1.3, 0.9, 0.55),
+    cam: { back: 44, up: 10.5, look: 90 },
   },
 };
 
 export const ENEMIES = {
   drone: {
     name: 'Drone', model: 'e_drone', len: 8, rotY: Math.PI, radius: 4.4,
-    hp: 26, speed: 150, turn: 2.8, score: 10,
-    gun: { rate: 1.3, burst: 3, gap: 0.11, dmg: 6, speed: 430, spread: 0.03, range: 650, cone: 0.22, life: 2.2, color: C(1.4, 5.5, 1.2), len: 7, w: 0.55 },
+    hp: 26, speed: 210, turn: 2.4, score: 10,
+    gun: { rate: 1.3, burst: 3, gap: 0.11, dmg: 6, speed: 520, spread: 0.03, range: 900, cone: 0.22, life: 2.2, color: C(1.4, 5.5, 1.2), len: 7, w: 0.55 },
     trail: C(0.5, 1.6, 0.4), trailW: 0.6, engine: [0, 0, 3],
   },
   fighter: {
     name: 'Fighter', model: 'e_fighter', len: 14, rotY: Math.PI, radius: 6.5,
-    hp: 95, speed: 175, turn: 1.9, score: 30,
-    gun: { rate: 0.55, burst: 7, gap: 0.08, dmg: 7, speed: 520, spread: 0.018, range: 850, cone: 0.16, life: 2.2, color: C(6, 2.2, 4.5), len: 9, w: 0.6 },
+    hp: 95, speed: 240, turn: 1.6, score: 30,
+    gun: { rate: 0.55, burst: 7, gap: 0.08, dmg: 7, speed: 620, spread: 0.018, range: 1200, cone: 0.16, life: 2.2, color: C(6, 2.2, 4.5), len: 9, w: 0.6 },
     trail: C(1.6, 0.5, 1.3), trailW: 1.1, engine: [0, 0.5, 5.2],
   },
 };

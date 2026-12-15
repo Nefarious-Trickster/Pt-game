@@ -11,7 +11,7 @@ import { World, POS, SUN_DIR, PLANET_R } from './world.js';
 import { SHIPS, ENEMIES, shipModel, setEnv } from './ships.js';
 import { Pilot } from './pilot.js';
 import { Enemy, Rocks } from './enemies.js';
-import { Bolts, Particles, Flashes, LightPool, explode, sparks } from './fx.js';
+import { Bolts, Particles, Flashes, LightPool, Beams, explode, sparks } from './fx.js';
 import { Hud } from './hud.js';
 import { Sfx } from './sfx.js';
 
@@ -52,6 +52,7 @@ class Game {
     this.fx = { parts: new Particles(this.scene), flashes: new Flashes(this.scene) };
     this.bolts = new Bolts(this.scene);
     this.lights = new LightPool(this.scene, 4);
+    this.beams = new Beams(this.scene);
     this.camQ = new THREE.Quaternion(); this.camVel = new THREE.Vector3();
     this._post();
     this._input();
@@ -114,8 +115,10 @@ class Game {
       if (this.state !== 'play') return;
       if (document.pointerLockElement !== dom) lock();
       if (e.button === 0) this.firing = true;
+      if (e.button === 2) this.railHeld = true;
     });
-    addEventListener('mouseup', e => { if (e.button === 0) this.firing = false; });
+    dom.addEventListener('contextmenu', e => e.preventDefault());
+    addEventListener('mouseup', e => { if (e.button === 0) this.firing = false; if (e.button === 2) this.railHeld = false; });
     // With pointer lock, raw mouse deltas steer. If the frame refuses the lock, the cursor's offset from
     // the screen centre acts as a stick instead (see step()).
     this.cursor = { x: 0, y: 0 };
@@ -134,9 +137,11 @@ class Game {
       if (e.code === 'Space' && this.state === 'play') e.preventDefault();
       if (e.code === 'KeyP' || (e.code === 'Escape' && this.paused)) this.pause(!this.paused);
       if ((e.code === 'KeyR' || e.code === 'Enter') && this.state === 'dead' && this.deadT > 1.5) this.restart();
+      if (e.code === 'KeyC' && this.state === 'play' && !this.paused && !e.repeat) this.setWarp(!this.warp);
+      if (e.code === 'KeyX' && this.state === 'play') this.railHeld = true;
     });
-    addEventListener('keyup', e => { this.keys[e.code] = false; });
-    addEventListener('blur', () => { this.keys = {}; this.firing = false; });
+    addEventListener('keyup', e => { this.keys[e.code] = false; if (e.code === 'KeyX') this.railHeld = false; });
+    addEventListener('blur', () => { this.keys = {}; this.firing = false; this.railHeld = false; });
     $('#p-resume').addEventListener('click', () => this.pause(false));
     $('#v-music').addEventListener('input', e => this.audio.setMusicVolume(+e.target.value));
     $('#v-sfx').addEventListener('input', e => this.audio.setSfxVolume(+e.target.value));
@@ -158,8 +163,11 @@ class Game {
   async begin() {
     await this.ready;
     this.audio.init(); this.audio.resume();
-    this.sfx.load();
-    this.engine = null;
+    this.sfx.load().then(() => {
+      this.loops = { engine: this.sfx.loop('engine', 0), amb: this.sfx.loop('jupiter', 0.0), swarm: this.sfx.loop('swarm_amb', 0) };
+      this.loops.amb.set(0.32);
+    });
+    this.audio.engG && this.audio.engG.gain.setValueAtTime(0, this.audio.ctx.currentTime);
     this.state = 'play'; this.playing = true;
     document.body.classList.add('playing'); setTimeout(() => document.body.classList.add('settled'), 30000);
     this.lock();
@@ -175,9 +183,10 @@ class Game {
     this.state = 'play'; this.playing = true; this.deadT = 0;
     $('#dead').classList.remove('on');
     $('#score').textContent = '0';
-    this.audio.setMood('tension', first ? 4 : 2);
+    this.audio.setMood('light', first ? 4 : 2);
+    this.warp = false; this.railK = 0; this.railCool = 0; this.passT = 0;
     this.lock();
-    this.banner('THE SEAM', 'Hold the gap', 3.2);
+    this.banner('THE SEAM', 'Hold the rings', 3.2);
   }
   banner(head, sub, t = 2.6) {
     const b = $('#banner'); b.querySelector('.b-head').textContent = head; b.querySelector('.b-sub').textContent = sub || '';
@@ -190,12 +199,14 @@ class Game {
     const drones = Math.min(18, 3 + n * 2), fighters = n >= 2 ? Math.min(7, Math.floor(n * 0.75)) : 0;
     this.fireScale = Math.max(0.55, 1 - n * 0.05);
     this.banner('WAVE ' + n, drones + fighters + ' contacts');
-    this.sfx.play('shriek', { vol: 0.5, rate: 0.8 });
+    this.sfx.play('insectoid', { vol: 0.55, rate: 0.85 });
+    if (fighters) setTimeout(() => this.sfx.play('roar', { vol: 0.35, rate: 0.7, lp: 1800 }), 700);
+    this.setWarp(false);
     const groups = 1 + Math.min(3, Math.floor(n / 2));
     const fwd = P.forward.clone();
     for (let gi = 0; gi < groups; gi++) {
       const dir = fwd.clone().applyAxisAngle(V(0, 1, 0), (Math.random() - 0.5) * 2.4).add(V(0, (Math.random() - 0.5) * 0.5, 0)).normalize();
-      const c = P.pos.clone().addScaledVector(dir, 800 + Math.random() * 400);
+      const c = P.pos.clone().addScaledVector(dir, 2200 + Math.random() * 1300);
       const nd = Math.round(drones / groups), nf = Math.round(fighters / groups);
       for (let i = 0; i < nd + nf; i++) {
         const type = i < nf ? 'fighter' : 'drone';
@@ -228,7 +239,7 @@ class Game {
     this.bolts.fire(m, dir.multiplyScalar(g.speed).add(P.vel), { team: 0, dmg: g.dmg, life: g.life, len: g.len, w: g.w, color: g.color });
     this.fx.flashes.add(m, { size: 2.2, grow: 1.4, life: 0.06, color: g.color.clone().multiplyScalar(0.5) });
     P.shot();
-    this.sfx.play(Math.random() < 0.5 ? 'gun1' : 'gun2', { vol: 0.3, rate: 1.05, jitter: 0.08 });
+    this.sfx.play('auto', { vol: 0.34, rate: 0.92, jitter: 0.07 });
     this.shake = Math.max(this.shake, 0.05);
   }
   enemyFire(e) {
@@ -239,7 +250,7 @@ class Game {
     aim.add(new THREE.Vector3().randomDirection().multiplyScalar(g.spread)).normalize();
     this.bolts.fire(m, aim.multiplyScalar(g.speed).add(e.vel), { team: 1, dmg: g.dmg, life: g.life, len: g.len, w: g.w, color: g.color });
     const d = m.distanceTo(P.pos);
-    if (d < 900) this.sfx.play(e.type === 'drone' ? 'alien1' : 'alien2', { vol: 0.25 * Math.min(1, 160 / d), pan: this.pan(m), minGap: 0.04 });
+    if (d < 1400) this.sfx.play(e.type === 'drone' ? 'pulse' : 'beam_tr', { vol: 0.22 * Math.min(1, 220 / d), rate: e.type === 'drone' ? 1.7 : 0.75, pan: this.pan(m), minGap: 0.05, lp: 2400 });
   }
   pan(p) { tv.copy(p).applyMatrix4(this.camera.matrixWorldInverse); return THREE.MathUtils.clamp(tv.x / Math.max(20, -tv.z + 20), -0.9, 0.9); }
   boltHit(b) {
@@ -255,7 +266,7 @@ class Game {
         e.hp -= b.dmg; e.hitT = 0.1;
         sparks(this.fx, b.p.clone(), b.v.clone().normalize().negate(), 6, b.col.clone().multiplyScalar(0.8));
         this.hud.hit(e.hp <= 0);
-        this.sfx.play('hit', { vol: 0.18, rate: 1.6, minGap: 0.03 });
+        this.sfx.play('shield_hit', { vol: 0.1, rate: 2.4, minGap: 0.04 });
         if (e.hp <= 0) this.kill(e);
         return true;
       }
@@ -271,7 +282,9 @@ class Game {
     const res = P.damage(n);
     this.shake = Math.max(this.shake, res.hull > 0 ? 0.55 : 0.3);
     this.grade.uniforms.uFlash.value = Math.max(this.grade.uniforms.uFlash.value, res.hull > 0 ? 0.06 : 0.025);
-    this.sfx.play('hit', { vol: res.hull > 0 ? 0.6 : 0.35, rate: res.hull > 0 ? 0.8 : 1.3, minGap: 0.05 });
+    if (res.hull > 0) this.sfx.play('boom3', { vol: 0.55, rate: 1.5, minGap: 0.08 });
+    else this.sfx.play('shield_hit', { vol: 0.4, rate: 1.1, minGap: 0.06 });
+    if (this.warp) this.setWarp(false);
     if (fromVel) {
       tv.copy(fromVel).negate().transformDirection(this.camera.matrixWorldInverse);
       this.hud.damageFrom(Math.atan2(-tv.y, tv.x));
@@ -287,7 +300,9 @@ class Game {
     explode(this.fx, e.pos.clone(), big ? 1.5 : 0.9, e.vel.clone().multiplyScalar(0.3), big ? null : new THREE.Color(0.8, 1.6, 0.5));
     this.lights.flash(e.pos, big ? 6e4 : 3e4, big ? 0.6 : 0.4, big ? 0xff9a5a : 0xc8ff9a, 400);
     const d = e.pos.distanceTo(this.player.pos);
-    this.sfx.play(big ? 'boomL' : 'boomS', { vol: Math.min(0.9, 180 / Math.max(60, d)), pan: this.pan(e.pos), rate: big ? 0.9 : 1.1 });
+    const v = Math.min(0.9, 260 / Math.max(80, d));
+    this.sfx.play(big ? 'boom1' : 'boom2', { vol: v, pan: this.pan(e.pos), rate: big ? 0.9 : 1.15, lp: d > 800 ? 1200 : 0 });
+    this.sfx.play('alien_death', { vol: v * 0.6, pan: this.pan(e.pos), rate: big ? 0.75 : 1.2, minGap: 0.1 });
     this.shake = Math.max(this.shake, Math.min(0.5, 60 / Math.max(30, d)));
     e.dispose();
   }
@@ -297,7 +312,8 @@ class Game {
     for (const t of P.trails) t.intensity = 0;
     explode(this.fx, P.pos.clone(), 2.2, P.vel.clone().multiplyScalar(0.2));
     this.lights.flash(P.pos, 1e5, 1.0, 0xffa060, 500);
-    this.sfx.play('boomL', { vol: 1, rate: 0.75 });
+    this.sfx.play('boom1', { vol: 1, rate: 0.7 }); this.sfx.play('boom2', { vol: 0.8, rate: 0.6 });
+    if (this.railSnd) { this.railSnd.g.gain.value = 0; this.railSnd = null; }
     this.shake = 1.2;
     this.state = 'dead'; this.deadT = 0; this.firing = false;
     this.audio.setMood('awe', 3);
@@ -305,6 +321,55 @@ class Game {
       $('#d-wave').textContent = this.wave; $('#d-score').textContent = this.score; $('#d-kills').textContent = this.kills;
       $('#dead').classList.add('on'); document.exitPointerLock && document.exitPointerLock();
     }, 1800);
+  }
+
+  setWarp(on) {
+    if (on === !!this.warp) return;
+    if (on && this.enemies.some(e => !e.dead && e.pos.distanceTo(this.player.pos) < 1600)) { this.banner('', 'Too close to the swarm to cruise', 1.4); return; }
+    this.warp = on;
+    if (on) { this.sfx.play('techrise', { vol: 0.5, rate: 0.8 }); this.sfx.play('vortex', { vol: 0.9, rate: 1.1 }); }
+    else if (this.player.warpK > 0.2) { this.sfx.play('humdown', { vol: 0.5, rate: 0.9 }); this.shake = Math.max(this.shake, 0.35); }
+  }
+  // railgun: hold to charge, release to fire a hitscan slug down the aim line
+  railStep(dt) {
+    const P = this.player, R = P.def.rail;
+    this.railCool = Math.max(0, this.railCool - dt);
+    if (this.railHeld && this.railCool <= 0) {
+      if (this.railK === 0) { this.railSnd = this.sfx.play('rail_charge', { vol: 0.5, jitter: 0 }); if (this.warp) this.setWarp(false); }
+      this.railK += dt;
+      const m = P.obj.localToWorld(tv2.set(0, -1.2, -13));
+      this.fx.flashes.add(m, { size: 1 + 5 * Math.min(1, this.railK / R.charge), grow: 0, life: 0.05, color: R.color.clone().multiplyScalar(0.4) });
+    } else if (this.railK > 0) {
+      if (this.railK >= R.charge) this.railFire(); else if (this.railSnd) this.railSnd.g.gain.setTargetAtTime(0, this.audio.ctx.currentTime, 0.04);
+      this.railK = 0; this.railSnd = null;
+    }
+  }
+  railFire() {
+    const P = this.player, R = P.def.rail;
+    const from = P.obj.localToWorld(new THREE.Vector3(0, -1.2, -13));
+    let dir = P.aimDir(new THREE.Vector3());
+    if (this.lead) { const to = tv.copy(this.lead).sub(from).normalize(); if (to.dot(dir) > Math.cos(0.05)) dir.copy(to); }
+    // first enemy the line passes through (a little generous: it's a long shot)
+    let hit = null, ht = R.range;
+    for (const e of this.enemies) {
+      if (e.dead) continue;
+      const t = tv.copy(e.pos).sub(from).dot(dir); if (t < 0 || t > ht) continue;
+      if (tv.copy(from).addScaledVector(dir, t).distanceTo(e.pos) < e.def.radius * 1.6) { hit = e; ht = t; }
+    }
+    const to = from.clone().addScaledVector(dir, ht);
+    this.beams.fire(from, to, R.color);
+    this.fx.flashes.add(from, { size: 9, grow: 2, life: 0.18, color: R.color.clone().multiplyScalar(0.6) });
+    this.lights.flash(from, 4e4, 0.25, 0x9cc4ff, 300);
+    this.sfx.play('rail_fire', { vol: 0.75, rate: 0.85, jitter: 0.03 }); this.sfx.play('rail_fire2', { vol: 0.6, rate: 0.9 });
+    this.shake = Math.max(this.shake, 0.7);
+    P.vel.addScaledVector(dir, -25); // recoil
+    this.railCool = R.cool;
+    if (hit) {
+      hit.hp -= R.dmg; hit.hitT = 0.2;
+      sparks(this.fx, to, dir.clone().negate(), 18, R.color.clone());
+      this.hud.hit(hit.hp <= 0);
+      if (hit.hp <= 0) this.kill(hit);
+    }
   }
 
   // ---------------------------------------------------------------- frame
@@ -332,13 +397,15 @@ class Game {
       P.look(this.mouse.dx, this.mouse.dy, sens);
       const inp = {
         boost: k.KeyW || k.Space, brake: k.KeyS, strafe: (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0), lift: (k.KeyR ? 1 : 0) - (k.KeyF ? 1 : 0),
-        roll: (k.KeyQ ? 1 : 0) - (k.KeyE ? 1 : 0), drift: k.ShiftLeft || k.ShiftRight,
+        roll: (k.KeyQ ? 1 : 0) - (k.KeyE ? 1 : 0), drift: k.ShiftLeft || k.ShiftRight, warp: this.warp && !k.KeyS,
       };
+      if (this.warp && k.KeyS) this.setWarp(false);
       const wasBoost = P.boosting, wasDrift = P.drifting;
       P.update(dt, inp);
-      if (P.boosting && !wasBoost) { this.sfx.play('boost', { vol: 0.5, rate: 1.1 }); this.shake = Math.max(this.shake, 0.25); }
-      if (wasDrift && !P.drifting) this.sfx.play('boost', { vol: 0.25, rate: 1.6 });
-      if (this.firing && P.canFire()) this.playerFire();
+      if (P.boosting && !wasBoost) { this.sfx.play('pass3', { vol: 0.4, rate: 0.7 }); this.shake = Math.max(this.shake, 0.25); }
+      if (wasDrift && !P.drifting) this.sfx.play('pass2', { vol: 0.35, rate: 1.2 });
+      if (this.firing && P.canFire()) { if (this.warp) this.setWarp(false); this.playerFire(); }
+      this.railStep(dt);
       // rocks: bounce off, with damage by impact speed
       const r = this.rocks.near(P.pos, P.def.radius * 0.7);
       if (r) {
@@ -348,8 +415,8 @@ class Game {
         if (vn < 0) { P.vel.addScaledVector(n, -vn * 1.6); this.hurt(Math.min(60, -vn * 0.18), null); }
       }
       // out of the arena: the hull can't take the ring's radiation for long
-      const off = P.pos.length();
-      this.outside = off > 2800;
+      const off = tv.copy(P.pos).add(ARENA).length();
+      this.outside = off > 36000;
       if (this.outside) this.hurt(dt * 6, null);
       if (tv.copy(P.pos).add(ARENA).length() < PLANET_R * 1.01) this.hurt(999, null);
       // collisions with enemies
@@ -379,10 +446,11 @@ class Game {
       const ad = P.aimDir(tv2); let best = null, bs = -1;
       for (const e of this.enemies) {
         if (e.dead) continue;
-        const to = tv.copy(e.pos).sub(P.pos), d = to.length(); if (d > 1800) continue;
-        const s = to.divideScalar(d).dot(ad) - d / 6000;
+        const to = tv.copy(e.pos).sub(P.pos), d = to.length(); if (d > 6000) continue;
+        const s = to.divideScalar(d).dot(ad) - d / 24000;
         if (s > bs) { bs = s; best = e; }
       }
+      if (best && best !== this.target && best.pos.distanceTo(P.pos) < 2500) this.sfx.play('ui_lock', { vol: 0.12, rate: 1.2, minGap: 0.4 });
       this.target = best;
     }
     if (this.target && !this.target.dead) {
@@ -395,7 +463,7 @@ class Game {
 
     // ---- bolts & effects
     this.bolts.update(dt, b => this.boltHit(b));
-    this.fx.parts.update(dt); this.fx.flashes.update(dt); this.lights.update(dt);
+    this.fx.parts.update(dt); this.fx.flashes.update(dt); this.lights.update(dt); this.beams.update(dt);
 
     // ---- camera: follows the aim frame from behind the ship
     const c = P.def.cam, cam = this.camera;
@@ -408,7 +476,7 @@ class Game {
       if (this.state === 'play') this.camQ.slerp(P.aim, 1 - Math.exp(-11 * dt));
       // a little lag on hard acceleration, so speed reads
       this.camVel.lerp(P.vel, 1 - Math.exp(-4 * dt));
-      const lag = tv.copy(this.camVel).sub(P.vel).multiplyScalar(0.05).clampLength(0, 4);
+      const lag = tv.copy(this.camVel).sub(P.vel).multiplyScalar(0.03).clampLength(0, 9);
       const off = tv2.set(0, c.up, c.back).applyQuaternion(this.camQ);
       if (this.state === 'dead') { this.camQ.multiply(tq.setFromAxisAngle(V(0, 1, 0), dt * 0.12)); off.set(0, c.up * 2, c.back * 3).applyQuaternion(this.camQ); }
       cam.position.copy(P.pos).add(off).add(lag);
@@ -417,7 +485,7 @@ class Game {
       this.shake = Math.max(0, this.shake - dt * 1.6);
       const s = this.shake * this.shake, t = this.time;
       cam.rotateX(s * 0.03 * Math.sin(t * 41)); cam.rotateY(s * 0.03 * Math.sin(t * 37 + 1)); cam.rotateZ(s * 0.02 * Math.sin(t * 29));
-      const fovT = 70 + P.speedK * 9 + (P.drifting ? 3 : 0);
+      const fovT = 66 + P.speedK * 8 + (P.drifting ? 3 : 0) + P.warpK * 24;
       if (Math.abs(cam.fov - fovT) > 0.05) { cam.fov += (fovT - cam.fov) * (1 - Math.exp(-4 * dt)); cam.updateProjectionMatrix(); }
     }
     cam.updateMatrixWorld();
@@ -430,14 +498,23 @@ class Game {
     this.world.sun.position.copy(P.pos).addScaledVector(sunDir, 80); this.world.sun.target.position.copy(P.pos);
     this.world.sun.target.updateMatrixWorld();
     this.world.dust.position.copy(cam.position); this.world.dustMat.uniforms.uOff.value.copy(cam.position);
-    this.world.dustMat.uniforms.uAmt.value = 0.25 + Math.min(0.75, P.vel.length() / 320);
+    this.world.dustMat.uniforms.uAmt.value = 0.25 + Math.min(0.75, P.vel.length() / 450);
     this._sunFlare(dt);
     // ---- audio
     if (this.audio.ready) {
-      const a = this.audio, t = a.ctx.currentTime, sp = this.state === 'play' ? P.vel.length() : 0;
-      a.engG.gain.setTargetAtTime(this.state === 'play' ? 0.16 + (P.boosting ? 0.22 : 0) : 0, t, 0.3);
-      a.engLP.frequency.setTargetAtTime(80 + sp * 0.8, t, 0.3);
-      a.engOsc.frequency.setTargetAtTime(30 + sp * 0.06, t, 0.3);
+      const play = this.state === 'play', L = this.loops;
+      if (L) {
+        L.engine.set(play ? 0.22 + P.speedK * 0.12 + (P.boosting ? 0.18 : 0) + P.warpK * 0.25 : 0, 0.8 + P.speedK * 0.12 + (P.boosting ? 0.12 : 0) + P.warpK * 0.35);
+        // the swarm's hum swells with how many of them are close
+        let near = 0; for (const e of this.enemies) { const d = e.pos.distanceTo(P.pos); if (d < 1500) near += 1 - d / 1500; }
+        L.swarm.set(play ? Math.min(0.45, near * 0.07) : 0);
+      }
+      // close passes
+      this.passT -= dt;
+      if (play && this.passT <= 0) for (const e of this.enemies) {
+        const d = e.pos.distanceTo(P.pos), rv = tv.copy(e.vel).sub(P.vel).length();
+        if (d < 70 && rv > 150) { this.sfx.play(e.type === 'fighter' ? 'pass1' : 'fly_pass', { vol: 0.5, rate: 1 + rv / 1200, pan: this.pan(e.pos) }); this.passT = 0.6; break; }
+      }
     }
     // ---- post
     const gr = this.grade.uniforms;

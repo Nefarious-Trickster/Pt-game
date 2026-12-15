@@ -1,4 +1,4 @@
-// Recorded sound effects (OpenGameArt, CC0), shipped as base64 mp3 inside assets/bin/sfx.js.
+// Recorded sound effects (Sonniss GDC bundles, royalty-free), shipped as base64 mp3 inside assets/bin/sfx.js.
 export class Sfx {
   constructor(audio) { this.a = audio; this.buf = {}; this.last = {}; }
   async load() {

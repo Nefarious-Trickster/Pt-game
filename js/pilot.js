@@ -34,7 +34,7 @@ export class Pilot {
     this.vel.set(0, 0, -d.cruise).applyQuaternion(quat); this.ang.set(0, 0, 0);
     this.hull = d.hull; this.shield = d.shield; this.sinceHit = 99;
     this.boostE = 1; this.boostLock = 0; this.heat = 0; this.overheat = 0; this.fireT = 0; this.barrel = 0;
-    this.dead = false; this.drifting = false; this.throttle = 0.5; this.speedK = 0;
+    this.dead = false; this.drifting = false; this.throttle = 0.5; this.speedK = 0; this.warpK = 0;
     this.obj.visible = true;
     for (const t of this.trails) t.reset(pos);
   }
@@ -64,7 +64,7 @@ export class Pilot {
     const a = 2 * Math.acos(Math.min(1, tq.w));
     const ax = s > 1e-5 ? tv2.set(tq.x / s, tq.y / s, tq.z / s) : tv2.set(0, 0, 0);
     const want = ax.multiplyScalar(a * 5.5);
-    const maxR = d.turn * (this.drifting ? 1.25 : 1) * (inp.boost ? 0.8 : 1);
+    const maxR = d.turn * (this.drifting ? 1.25 : 1) * (inp.boost ? 0.8 : 1) * (this.warpK > 0.2 ? 0.45 : 1);
     want.x = THREE.MathUtils.clamp(want.x, -maxR, maxR); want.y = THREE.MathUtils.clamp(want.y, -maxR, maxR); want.z = THREE.MathUtils.clamp(want.z, -d.rollRate, d.rollRate);
     this.ang.lerp(want, 1 - Math.exp(-d.accel * 4 * dt));
     tq.setFromEuler(te.set(this.ang.x * dt, this.ang.y * dt, this.ang.z * dt, 'YXZ'));
@@ -76,7 +76,9 @@ export class Pilot {
     if (boosting) { this.boostE = Math.max(0, this.boostE - d.boostDrain * dt); if (this.boostE <= 0.02) this.boostLock = 1.2; }
     else if (!inp.boost) this.boostE = Math.min(1, this.boostE + d.boostRegen * dt);
     this.boosting = boosting;
-    const target = boosting ? d.boost : inp.brake ? d.brake : d.cruise;
+    // warp cruise: crosses kilometres in seconds; spools up slowly, drops fast
+    this.warpK = (this.warpK || 0) + ((inp.warp ? 1 : 0) - (this.warpK || 0)) * (1 - Math.exp(-(inp.warp ? 0.55 : 3.5) * dt));
+    const target = THREE.MathUtils.lerp(boosting ? d.boost : inp.brake ? d.brake : d.cruise, d.warp || d.boost, this.warpK * this.warpK);
     this.speedK += ((boosting ? 1 : inp.brake ? -1 : 0) - this.speedK) * (1 - Math.exp(-3 * dt));
     // drift: momentum is kept while the ship turns freely; letting go snaps the velocity back to the nose
     this.drifting = !!inp.drift;
@@ -86,7 +88,7 @@ export class Pilot {
       this.vel.addScaledVector(right, inp.strafe * d.strafe * 0.8 * dt).addScaledVector(up, inp.lift * d.strafe * 0.8 * dt);
     } else {
       const desired = fwd.multiplyScalar(target).addScaledVector(right, inp.strafe * d.strafe).addScaledVector(up, inp.lift * d.strafe);
-      this.vel.lerp(desired, 1 - Math.exp(-d.accel * dt));
+      this.vel.lerp(desired, 1 - Math.exp(-d.accel * (1 + this.warpK * 2) * dt));
     }
     this.pos.addScaledVector(this.vel, dt);
 
@@ -103,7 +105,7 @@ export class Pilot {
     const bankT = -this.ang.y * 0.45 - inp.strafe * 0.35;
     this.bank.rotation.z += (bankT - this.bank.rotation.z) * (1 - Math.exp(-6 * dt));
     this.bank.rotation.x += ((-this.ang.x * 0.12) - this.bank.rotation.x) * (1 - Math.exp(-6 * dt));
-    const thr = 0.55 + this.speedK * 0.45 + (boosting ? 0.25 : 0);
+    const thr = 0.55 + this.speedK * 0.45 + (boosting ? 0.25 : 0) + this.warpK * 0.8;
     for (const g of this.glows) g.scale.setScalar(0.9 + thr * 1.1 + Math.random() * 0.15);
     this.obj.updateMatrixWorld(true);
     this.def.engines.forEach((e, i) => { const t = this.trails[i]; t.intensity = 0.18 + Math.max(0, thr) * 0.5; t.push(tv.set(...e).applyMatrix4(this.bank.matrixWorld), dt, 0.02); });

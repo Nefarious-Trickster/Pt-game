@@ -83,6 +83,8 @@ export class Hud {
     bar(by + 22, P.boostE, P.boostLock > 0 ? RED : WARM, 'BOOST');
     // speed
     x.fillStyle = DIM; x.textAlign = 'left'; x.font = '500 11px "IBM Plex Mono", monospace';
-    x.fillText(Math.round(P.vel.length()) + ' m/s' + (P.drifting ? '  DRIFT' : ''), bx + bw + 12, by + 10);
+    const sp = P.vel.length();
+    x.fillText((sp > 999 ? (sp / 1000).toFixed(1) + ' km/s' : Math.round(sp) + ' m/s') + (P.warpK > 0.05 ? '  CRUISE' : P.drifting ? '  DRIFT' : ''), bx + bw + 12, by + 10);
+    if (g.railK > 0) { x.fillStyle = 'rgba(150,200,255,0.9)'; x.fillRect(bx, by + 22, bw * Math.min(1, g.railK / P.def.rail.charge), 2); }
   }
 }

@@ -228,3 +228,34 @@ export class LightPool {
     for (const x of this.list) { if (x.life <= 0) { x.l.intensity = 0; continue; } x.life -= dt; const k = Math.max(0, x.life / x.max); x.l.intensity = x.i0 * k * k; }
   }
 }
+
+// railgun traces: a hot core line and a wide soft glow that fade over half a second
+export class Beams {
+  constructor(scene, n = 4) {
+    const geo = new THREE.CylinderGeometry(1, 1, 1, 6, 1, true).translate(0, 0.5, 0).rotateX(Math.PI / 2); // along +Z, from 0 to 1
+    this.list = [];
+    for (let i = 0; i < n; i++) {
+      const mk = () => new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+      const core = mk(), glow = mk(); core.frustumCulled = glow.frustumCulled = false;
+      core.visible = glow.visible = false; scene.add(core, glow);
+      this.list.push({ core, glow, t: 0, life: 0.55, col: new THREE.Color() });
+    }
+    this.i = 0;
+  }
+  fire(from, to, color) {
+    const b = this.list[this.i = (this.i + 1) % this.list.length], len = from.distanceTo(to);
+    for (const m of [b.core, b.glow]) { m.position.copy(from); m.lookAt(to); m.visible = true; }
+    b.core.scale.set(0.12, 0.12, len); b.glow.scale.set(0.6, 0.6, len);
+    b.col.copy(color); b.t = b.life;
+  }
+  update(dt) {
+    for (const b of this.list) {
+      if (b.t <= 0) continue;
+      b.t -= dt; const k = Math.max(0, b.t / b.life);
+      b.core.material.color.copy(b.col).multiplyScalar(1.6 * k * k);
+      b.glow.material.color.copy(b.col).multiplyScalar(0.16 * k);
+      b.glow.scale.x = b.glow.scale.y = 0.6 + (1 - k) * 1.6;
+      if (b.t <= 0) b.core.visible = b.glow.visible = false;
+    }
+  }
+}

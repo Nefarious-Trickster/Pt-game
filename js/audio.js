@@ -67,6 +67,11 @@ const TRACKS = {
   tension: ['sb_decoherence', 'sb_the_encounter'],
   awe: ['sb_celestial', 'sb_age_of_wonder'],
   reveal: ['sb_aphelion'],
+  // combat score: fighting in sunlight, in the planet's shadow, the leviathan, and the win
+  light: ['sb_race_the_sun', 'sb_helios', 'sb_starfire', 'sb_terminus', 'sb_catalyst'],
+  shadow: ['sb_eyes_in_the_void', 'sb_nightfall', 'sb_emergent'],
+  boss: ['sb_goliath'],
+  victory: ['sb_victor_lux'],
   silence: [],
 };
 const LAYERS = ['pad', 'organ', 'choir', 'strings', 'bass', 'arp', 'bell', 'keys', 'pulse', 'tick'];
