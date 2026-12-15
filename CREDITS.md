@@ -9,7 +9,6 @@
 | Ice moon map (`europa_8k.jpg`) | USGS Astrogeology Science Center, Europa Voyager/Galileo SSI global mosaic | Public domain |
 | Station (`assets/bin/gateway.js`), relay (`assets/bin/tdrs.js`), packed GLB | NASA 3D Resources (github.com/nasa/NASA-3D-Resources), compressed with glTF-Transform | NASA media usage guidelines |
 | PBR materials (`assets/mat/*`) | ambientCG.com | CC0 |
-| Southern Ring Nebula, NGC 3132 (`assets/tex/neb_southern_ring.jpg`, Webb NIRCam image weic2207b, black level lifted) | NASA, ESA, CSA, STScI, and the Webb ERO Production Team | CC BY 4.0 (ESA/Webb image use policy) |
 | HDRIs (`assets/bin/*_1k.js`, packed .hdr) | Poly Haven (polyhaven.com) | CC0 |
 | Ring debris (`assets/bin/p_rock_*.js`): moon_rock_02/03/06 | Poly Haven (polyhaven.com), simplified and repacked with glTF-Transform | CC0 |
 | Ships (`assets/bin/s_*.js`, `assets/bin/e_*.js`), simplified and repacked with glTF-Transform | Sketchfab authors below | CC BY 4.0 |
@@ -17,6 +16,9 @@
 | "Space cephalopod" (the leviathan) | demonorph (XennaDemonorph), https://sketchfab.com/3d-models/ae8fefbd633c429998eb3c15ffeb8d4d | CC BY 4.0 |
 | "Organic alien spaceship" (swarm drone, and the murmuration motes, reduced to ~940 triangles) | ricksticky (RickStikkelorum), https://sketchfab.com/3d-models/af5018eeddab45919a11b9df3e86754c | CC BY 4.0 |
 | "Spaceship Organic" (alien fighter) | tinkov (Tink), https://sketchfab.com/3d-models/685c3f04cc8d485495020a014063843a | CC BY 4.0 |
+| "Stealth Ship - Vehicle Design" (the scythes, in the well) | Michael Wright (rawer), https://sketchfab.com/3d-models/7e2d1b5b9f0249cfb3111a00bf48237b | CC BY 4.0 |
+| "Galactic Crystal" (the lanterns, in the well) | Graph VFX (GraphVFX), https://sketchfab.com/3d-models/f25d8a6461cf41b2904fd3b89a713a70 | CC BY 4.0 |
+| "A_Micro-organism" (the geode, and its brood; texture baked to vertex colours and reduced to ~38,000 and ~7,900 triangles) | Devaster (sunita.gupta198011), https://sketchfab.com/3d-models/b588b0d18d884bfb9b8f76510690fa11 | CC BY 4.0 |
 | Sound effects (`assets/bin/sfx.js`), trimmed, normalised and looped | Sonniss GDC Game Audio Bundles (sonniss.com, via the archive.org mirror): BlueZone Corporation (Sci Fi Weapon, Electrostatic Field, Alien Spacecraft, Organic Lifeform Textures, Biohazard, Detonation, Lunar, Battlecruiser), Shapeforms Audio (Sci-Fi Weapons Cyberpunk Arsenal), Async Audio (Sci-Fi Blaster), Rescopic Sound (Sci-Fi Energy Weapons), Chris Logsdon (Sci-Fi SFX Pack), Chupapsound (Essential Scifi), SoundMorph (Solar Sky), Varazuvi (Underwater Whale), SoundBits (Vox Bestiae), Audionym (The Fly), MatiasMacSD (Creatures Zone), Double Trouble Audio (Space Drones) | Sonniss GDC bundle licence: royalty-free, commercial use, no attribution required (credited anyway) |
 | three.js | threejs.org | MIT |
 

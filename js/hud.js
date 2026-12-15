@@ -99,20 +99,20 @@ export class Hud {
       if (!B.dying) for (const k of B.weak) {
         if (!k.open || k.hp <= 0) continue;
         const q = this.proj(k.world, cam); if (q.behind || q.x < 0 || q.x > W || q.y < 0 || q.y > H) continue;
-        const heart = k.key === 'heart', r = heart ? 15 : 11;
-        x.strokeStyle = heart ? `rgba(255,140,210,${0.6 + 0.4 * pulse})` : 'rgba(150,240,255,0.9)'; x.lineWidth = 1.6;
+        const heart = k.key === 'heart' || k.key === 'core', r = heart ? 15 : 11;
+        x.strokeStyle = k.key === 'core' ? `rgba(140,225,255,${0.6 + 0.4 * pulse})` : k.key === 'pod' ? 'rgba(255,190,110,0.9)' : heart ? `rgba(255,140,210,${0.6 + 0.4 * pulse})` : 'rgba(150,240,255,0.9)'; x.lineWidth = 1.6;
         x.beginPath(); x.moveTo(q.x, q.y - r); x.lineTo(q.x + r, q.y); x.lineTo(q.x, q.y + r); x.lineTo(q.x - r, q.y); x.closePath(); x.stroke();
         x.lineWidth = 2.4; x.beginPath(); x.arc(q.x, q.y, r + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k.hp / k.max); x.stroke();
       }
       // health: one segment per weak point
       if (!B.dying) {
-      const bw2 = Math.min(420, W * 0.34), bx2 = cx - bw2 / 2, by2 = 96, gap = 6, segW = (bw2 - gap * 2) / 3;
+      const bw2 = Math.min(420, W * 0.34), bx2 = cx - bw2 / 2, by2 = 96, gap = 6, segW = (bw2 - gap * (B.weak.length - 1)) / B.weak.length;
       x.fillStyle = 'rgba(225,200,255,0.75)'; x.font = '500 9.5px "IBM Plex Mono", monospace'; x.textAlign = 'center';
-      x.fillText('LEVIATHAN', cx, by2 - 6);
+      x.fillText(B.name || 'LEVIATHAN', cx, by2 - 6);
       B.weak.forEach((k, j) => {
         const sx = bx2 + j * (segW + gap);
         x.fillStyle = 'rgba(10,12,18,0.55)'; x.fillRect(sx, by2, segW, 4);
-        x.fillStyle = k.key === 'heart' ? (k.open ? '#ff8cd2' : 'rgba(255,140,210,0.25)') : '#8fe6ff';
+        x.fillStyle = k.key === 'heart' ? (k.open ? '#ff8cd2' : 'rgba(255,140,210,0.25)') : k.key === 'core' ? (k.open ? '#8fe6ff' : 'rgba(140,225,255,0.25)') : k.key === 'pod' ? '#ffbe6e' : '#8fe6ff';
         x.fillRect(sx, by2, segW * Math.max(0, k.hp) / k.max, 4);
       });
       }
@@ -121,6 +121,8 @@ export class Hud {
         x.font = '600 11px "IBM Plex Mono", monospace'; x.textAlign = 'center';
         if (a.kind === 'lunge') { x.fillStyle = `rgba(255,90,70,${pulse})`; x.fillText('IT\'S COMING · MOVE', cx, cy - R * 0.62); }
         else if (a.kind === 'volley') { x.fillStyle = `rgba(140,255,230,${pulse})`; x.fillText('SPORES · BREAK YOUR LINE', cx, cy - R * 0.62); }
+        else if (a.kind === 'beam') { x.fillStyle = `rgba(140,225,255,${pulse})`; x.fillText('THE MAW IS WAKING · GET OUT OF ITS LINE', cx, cy - R * 0.62); }
+        else if (a.kind === 'seeds') { x.fillStyle = `rgba(255,190,110,${pulse})`; x.fillText('SEEDS · THE PULL BENDS THEM', cx, cy - R * 0.62); }
       }
     }
     // lead pip on the target

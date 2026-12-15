@@ -18,6 +18,8 @@ import { Leviathan, loadLeviathan, BOSS_SCALE } from './boss.js';
 import { buildDef, offer, ROMAN, UPGRADES } from './upgrades.js';
 import { Gas, SceneVolumePass, tagFx } from './volume.js';
 import { BlackHole, BH_RS, BH_POS, DISK_IN, DISK_OUT, gravityAt } from './blackhole.js';
+import { loadWellModels, makeTrain, makePair, Brood } from './well.js';
+import { Geode, loadGeode } from './geode.js';
 
 const $ = s => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -198,7 +200,7 @@ class Game {
     this.level = level;
     if (level === 2) {
       this.restart(false);
-      // starting cold in the Veil: three refits to make up for the ring you skipped
+      // starting cold in the well: three refits to make up for the ring you skipped
       this.bonusPicks = 2;
       this.arrive(false);
     } else { this.bonusPicks = 0; this.restart(first); }
@@ -247,6 +249,8 @@ class Game {
     if (atBoss && this.ck && this.ck.sector === 2) {
       this.score = this.ck.score; this.kills = this.ck.kills; this.runT = this.ck.runT; $('#score').textContent = this.score;
       this.arrive(true);
+      // the checkpoint in the well: straight back to the geode
+      if (this.ck.boss) { this.wave = 7; this.clearedWave = 7; this.pickedWave = 7; this.waveT = 3; }
       return;
     }
     if (this.sector !== 1) this.setSector(1);
@@ -386,6 +390,7 @@ class Game {
   arrive(fromCk) {
     const P = this.player;
     this.setSector(2);
+    this.wellModels = loadWellModels(this.world.hwEnv); loadGeode();
     for (const f of this.flocks) f.dispose(); this.flocks = [];
     for (const e of this.enemies) e.dispose(); this.enemies = [];
     if (this.boss) { this.boss.dispose(); this.boss = null; }
@@ -420,6 +425,25 @@ class Game {
     // too deep and nothing gets out; at the horizon, nothing is left
     if (rs < 1.06) this.hurt(9999, null);
     else if (rs < 1.7) this.hurt(dt * 60 * (1.7 - rs), null);
+    // brood on the hull: they eat at the shield, weigh you down, and drag you toward the hole
+    let n = 0; for (const e of this.enemies) if (e.latched && !e.dead) n++;
+    this.latched = n;
+    if (n) {
+      P.damage(dt * 3.5 * n);
+      P.extAcc.addScaledVector(tv.copy(BH_POS).sub(P.pos).normalize(), 14 * n);
+      P.vel.multiplyScalar(Math.exp(-0.08 * n * dt));
+      // a hard roll throws them off
+      const k = this.keys, rolling = (k.KeyQ ? 1 : 0) !== (k.KeyE ? 1 : 0);
+      this.shakeK = rolling ? (this.shakeK || 0) + dt : Math.max(0, (this.shakeK || 0) - dt * 0.6);
+      if (this.shakeK > 0.7) {
+        this.shakeK = 0;
+        for (const e of this.enemies) if (e.latched && !e.dead) e.shake(P);
+        this.sfx.play('pass2', { vol: 0.6, rate: 0.8 }); this.sfx.play('insectoid', { vol: 0.4, rate: 1.8 });
+        this.shake = Math.max(this.shake, 0.5);
+        this.banner('', 'SHAKEN OFF', 1.2);
+      }
+      if (P.hull <= 0 && !P.dead) this.die();
+    } else this.shakeK = 0;
     this.outside = rs > 40;
     if (this.outside) P.vel.addScaledVector(tv.copy(P.pos).sub(BH_POS).normalize(), -Math.min(400, (rs - 40) * BH_RS * 0.2 + 60) * dt);
   }
@@ -436,7 +460,7 @@ class Game {
     $('#w-score').textContent = this.score; $('#w-kills').textContent = this.kills;
     $('#w-time').textContent = Math.floor(this.runT / 60) + ':' + String(Math.floor(this.runT % 60)).padStart(2, '0');
     $('#won').classList.toggle('final', !!final);
-    $('#won .d-head').textContent = final ? 'THE STAR IS QUIET' : 'THE SEAM IS QUIET';
+    $('#won .d-head').textContent = final ? 'THE WELL IS QUIET' : 'THE SEAM IS QUIET';
     $('#won').classList.add('on'); this.wonShown = true; this.firing = false; document.exitPointerLock && document.exitPointerLock();
   }
   // refit: one of three, between waves; time stands still while you choose
@@ -488,12 +512,119 @@ class Game {
   wellWave(k) {
     const P = this.player;
     if (k === 1) this.audio.setMood('well_fight', 3);
-    this.fireScale = 0.85;
-    this.banner('WAVE ' + k, '', 2.4);
-    const c = P.pos.clone().addScaledVector(P.forward, 2600);
-    for (let i = 0; i < 2 + k; i++) this.spawnQ.push({ t: 1 + i * 0.4, type: 'fighter', pos: c.clone().add(new THREE.Vector3().randomDirection().multiplyScalar(80)) });
+    this.fireScale = Math.max(0.75, 0.95 - k * 0.06);
+    this.banner('WAVE ' + k, k === 1 ? 'SHIFT · fall   release · slingshot' : '', k === 1 ? 4 : 2.6);
+    this.setWarp(false);
+    const plan = [null, { trains: [4], pairs: 1, brood: [] }, { trains: [3], pairs: 2, brood: [9] }, { trains: [4, 3], pairs: 1, brood: [9, 9] }][Math.min(3, k)];
+    const fwd = P.forward.clone(), now = this.time;
+    this.spawnPending = (this.spawnPending || 0) + 1;
+    this.wellModels.then(M => {
+      this.spawnPending--;
+      if (this.state !== 'play' || this.sector !== 2) return;
+      const side = new THREE.Vector3().crossVectors(fwd, V(0, 1, 0)).normalize();
+      plan.trains.forEach((n, i) => this.spawnQ.push({ t: 0.6 + i * 5, fn: () => {
+        // they come in from far off, already at speed, across your bow
+        const fwd = P.forward.clone(), side = new THREE.Vector3().crossVectors(fwd, V(0, 1, 0)).normalize();
+        const from = P.pos.clone().addScaledVector(fwd, 3200).addScaledVector(side, (i % 2 ? -1 : 1) * 2200).add(V(0, (Math.random() - 0.5) * 900, 0));
+        const dir = P.pos.clone().sub(from).normalize();
+        for (const e of makeTrain(this.scene, M.scythe, n, from, dir, this.time)) this.enemies.push(e);
+        this.sfx.play('fly_pass', { vol: 0.5, rate: 0.6, pan: this.pan(from) });
+      } }));
+      for (let i = 0; i < plan.pairs; i++) {
+        const mid = P.pos.clone().addScaledVector(fwd, 1700 + i * 500).addScaledVector(side, (i - (plan.pairs - 1) / 2) * 1600).add(V(0, (Math.random() - 0.5) * 500, 0));
+        for (const e of makePair(this.scene, M.lantern, mid, P.pos.clone().sub(mid).normalize())) { this.enemies.push(e); this.spawnFx(e.pos, new THREE.Color(1.6, 0.8, 4)); }
+        this.sfx.play('ethereal', { vol: 0.5, rate: 0.7, pan: this.pan(mid) });
+      }
+      plan.brood.forEach((n, i) => this.spawnQ.push({ t: 3 + i * 7, fn: () => this.broodCloud(P.pos.clone().addScaledVector(P.forward, -1400).addScaledVector(side, (i ? -1 : 1) * 900).add(V(0, 500, 0)), n) }));
+    });
   }
-  spawnGeode() { this.won = true; this.finale(); }
+  broodCloud(pos, n) {
+    this.spawnPending = (this.spawnPending || 0) + 1;
+    this.wellModels.then(M => {
+      this.spawnPending--;
+      if (this.state !== 'play' || this.sector !== 2) return;
+      for (let i = 0; i < n; i++) {
+        const b = new Brood(this.scene, M.brood.clone());
+        b.pos.copy(pos).add(tv.randomDirection().multiplyScalar(20 + Math.random() * 60));
+        b.vel.copy(tv.randomDirection().multiplyScalar(120));
+        b.trail.reset(b.pos);
+        this.enemies.push(b);
+      }
+      this.spawnFx(pos, new THREE.Color(3, 1.4, 0.3));
+      this.sfx.play('insectoid', { vol: 0.6, rate: 1.25, pan: this.pan(pos) });
+    });
+  }
+  spawnFx(pos, col) {
+    this.fx.flashes.add(pos, { size: 30, grow: 0.3, life: 0.6, color: col });
+    this.fx.flashes.add(pos, { size: 8, grow: 7, life: 0.6, color: col.clone().multiplyScalar(0.5), ring: true });
+  }
+  // the geode: a cell the size of a city block, riding an orbit over the disk ahead of you
+  spawnGeode() {
+    const P = this.player;
+    // a few kilometres off, between you and the hole, on an orbit of its own
+    const rel = P.pos.clone().sub(BH_POS), rr = Math.hypot(rel.x, rel.z), az0 = Math.atan2(rel.z, rel.x);
+    const R = THREE.MathUtils.clamp(rr - 1500, 6 * BH_RS, 22 * BH_RS), az = az0 + 3000 / R;
+    const H = Math.sign(rel.y || 1) * THREE.MathUtils.clamp(Math.abs(rel.y) - 400, 1.0 * BH_RS, 3 * BH_RS);
+    const pos = V(Math.cos(az) * R, H, Math.sin(az) * R).add(BH_POS);
+    this.ck = { sector: 2, boss: true, score: this.score, kills: this.kills, runT: this.runT, picks: this.picks.slice() };
+    this.spawnPending = (this.spawnPending || 0) + 1;
+    loadGeode().then(parts => {
+      this.spawnPending--;
+      if (this.state !== 'play' || this.sector !== 2) return;
+      this.boss = new Geode(this.scene, parts, pos, this.world.hwEnv);
+      this.setWarp(false);
+      this.audio.setMood('boss2', 3);
+      this.banner('THE GEODE', '', 4);
+      this.sfx.play('giant', { vol: 0.9, rate: 0.75 }); setTimeout(() => this.sfx.play('ethereal', { vol: 0.8, rate: 0.5 }), 900);
+      this.shake = Math.max(this.shake, 0.5);
+    });
+  }
+  geodeHooks() {
+    if (this._gw) return this._gw;
+    const P = this.player, B = () => this.boss;
+    return (this._gw = {
+      player: P,
+      broodCount: () => this.enemies.filter(e => e.type === 'brood' && !e.dead).length,
+      brood: (pos, n) => this.broodCloud(pos, n),
+      onWindup: kind => {
+        const p = B().pos;
+        if (kind === 'beam') { this.sfx.play('techrise', { vol: 0.8, rate: 0.45, pan: this.pan(p) }); this.sfx.play('vortex', { vol: 0.6, rate: 0.6 }); }
+        else if (kind === 'seeds') this.sfx.play('ethereal', { vol: 0.5, rate: 1.3, pan: this.pan(p) });
+        else this.sfx.play('insectoid', { vol: 0.6, rate: 0.8, pan: this.pan(p) });
+      },
+      onSeed: p => this.sfx.play('pulse', { vol: 0.5, rate: 0.45, pan: this.pan(p) }),
+      onBeamHit: (n, dir) => this.beamHurt(n, dir),
+      onSeedHit: (n, v, p) => { this.hurt(n, v); explode(this.fx, p.clone(), 0.4, null, new THREE.Color(3, 1.4, 0.3)); },
+      onBody: (n, v) => this.hurt(n, v),
+      onPhase: n => {
+        if (n === 2) { this.banner('', 'THE MAW IS OPEN', 2.6); this.sfx.play('roar', { vol: 0.8, rate: 0.5 }); }
+        else { this.banner('', 'IT’S GOING FOR THE HOLE · STOP IT FEEDING', 3.2); this.sfx.play('giant', { vol: 1, rate: 0.6 }); this.shake = Math.max(this.shake, 0.8); }
+      },
+      onFeed: () => { this.banner('', 'IT FED', 2); this.sfx.play('humdown', { vol: 0.9, rate: 0.5 }); },
+      onDeathBlast: (p, big) => {
+        explode(this.fx, p, big ? 6 : 1.8, new THREE.Vector3(), big ? new THREE.Color(1.2, 2.6, 4) : new THREE.Color(3, 1.4, 0.4));
+        this.lights.flash(p, big ? 4e6 : 4e5, big ? 1.6 : 0.5, big ? 0x9fe0ff : 0xffb060, big ? 4000 : 1500);
+        const d = p.distanceTo(P.pos);
+        this.sfx.play(big ? 'boom1' : ['boom2', 'boom3'][(Math.random() * 2) | 0], { vol: Math.min(1, 1600 / Math.max(400, d)) * (big ? 1 : 0.6), rate: big ? 0.45 : 0.6 + Math.random() * 0.2, pan: this.pan(p) });
+        if (big) {
+          this.sfx.play('giant', { vol: 1, rate: 0.5 }); this.shake = Math.max(this.shake, 1.3); this.slowmo = 0.45;
+          // its brood die with it
+          for (const e of this.enemies) if (!e.dead && e.type === 'brood') this.kill(e);
+        }
+      },
+      onDead: () => this.finale(),
+    });
+  }
+  // continuous damage (beams): no camera kick every frame, just a steady burn
+  beamHurt(n, dir) {
+    const P = this.player; if (P.dead) return;
+    const res = P.damage(n);
+    this.shake = Math.max(this.shake, 0.35);
+    this.grade.uniforms.uFlash.value = Math.max(this.grade.uniforms.uFlash.value, 0.05);
+    this.sfx.play(res.hull > 0 ? 'boom3' : 'shield_hit', { vol: 0.4, rate: 1.6, minGap: 0.18 });
+    if (dir) { tv.copy(dir).negate().transformDirection(this.camera.matrixWorldInverse); this.hud.damageFrom(Math.atan2(-tv.y, tv.x)); }
+    if (P.hull <= 0) this.die();
+  }
   // the mother of the swarm: wakes far out, ahead, and comes to you
   spawnBoss() {
     const P = this.player;
@@ -545,7 +676,8 @@ class Game {
     aim.add(new THREE.Vector3().randomDirection().multiplyScalar(g.spread)).normalize();
     this.bolts.fire(m, aim.multiplyScalar(g.speed).add(e.vel), { team: 1, dmg: g.dmg, life: g.life, len: g.len, w: g.w, color: g.color });
     const d = m.distanceTo(P.pos);
-    if (d < 1400) this.sfx.play(e.type === 'drone' ? 'pulse' : 'beam_tr', { vol: 0.22 * Math.min(1, 220 / d), rate: e.type === 'drone' ? 1.7 : 0.75, pan: this.pan(m), minGap: 0.05, lp: 2400 });
+    const snd = e.def.snd || (e.type === 'drone' ? ['pulse', 1.7] : ['beam_tr', 0.75]);
+    if (d < 1400) this.sfx.play(snd[0], { vol: 0.22 * Math.min(1, 220 / d), rate: snd[1], pan: this.pan(m), minGap: 0.05, lp: 2400 });
   }
   pan(p) { tv.copy(p).applyMatrix4(this.camera.matrixWorldInverse); return THREE.MathUtils.clamp(tv.x / Math.max(20, -tv.z + 20), -0.9, 0.9); }
   boltHit(b) {
@@ -557,7 +689,7 @@ class Game {
     };
     if (b.team === 0) {
       for (const e of this.enemies) {
-        if (e.dead || !seg(e.pos, e.def.radius)) continue;
+        if (e.dead || e.latched || !seg(e.pos, e.def.radius)) continue;
         e.hp -= b.dmg; e.hitT = 0.1;
         sparks(this.fx, b.p.clone(), b.v.clone().normalize().negate(), 6, b.col.clone().multiplyScalar(0.8));
         this.hud.hit(e.hp <= 0);
@@ -602,9 +734,10 @@ class Game {
     e.dead = true;
     this.kills++; this.score += e.def.score * Math.max(1, this.wave);
     $('#score').textContent = this.score;
-    const big = e.type === 'fighter';
-    explode(this.fx, e.pos.clone(), big ? 1.5 : 0.9, e.vel.clone().multiplyScalar(0.3), big ? null : new THREE.Color(0.8, 1.6, 0.5));
-    this.lights.flash(e.pos, big ? 6e4 : 3e4, big ? 0.6 : 0.4, big ? 0xff9a5a : 0xc8ff9a, 400);
+    const big = e.type === 'fighter' || !!e.def.big;
+    const tint = { drone: new THREE.Color(0.8, 1.6, 0.5), lantern: new THREE.Color(2, 0.9, 4.5), brood: new THREE.Color(3, 1.4, 0.3), scythe: new THREE.Color(2.2, 1.6, 3.4) }[e.type] || null;
+    explode(this.fx, e.pos.clone(), e.type === 'lantern' ? 2.2 : big ? 1.5 : e.type === 'brood' ? 0.6 : 0.9, e.vel.clone().multiplyScalar(0.3), tint);
+    this.lights.flash(e.pos, big ? 6e4 : 3e4, big ? 0.6 : 0.4, e.type === 'lantern' ? 0xb08cff : big ? 0xff9a5a : 0xc8ff9a, 400);
     const d = e.pos.distanceTo(this.player.pos);
     const v = Math.min(0.9, 260 / Math.max(80, d));
     this.sfx.play(big ? 'boom1' : 'boom2', { vol: v, pan: this.pan(e.pos), rate: big ? 0.9 : 1.15, lp: d > 800 ? 1200 : 0 });
@@ -620,7 +753,8 @@ class Game {
       this.sfx.play('shield_hit', { vol: rail ? 0.4 : 0.05, rate: rail ? 0.6 : 3, minGap: 0.06 });
       return;
     }
-    const r = B.damage(h.k, dmg, this.bossHooks());
+    const well = this.sector === 2;
+    const r = B.damage(h.k, h.body ? dmg * 0.6 : dmg, well ? this.geodeHooks() : this.bossHooks());
     const col = B.weak[h.k].color.clone();
     sparks(this.fx, h.p.clone(), nrm, rail ? 26 : 6, col);
     this.hud.hit(r === 'burst' || r === 'kill');
@@ -629,11 +763,11 @@ class Game {
     if (r === 'burst') {
       explode(this.fx, h.p.clone(), 3, new THREE.Vector3(), col);
       this.lights.flash(h.p, 2e6, 0.8, 0x80e8ff, 2500);
-      this.sfx.play('boom1', { vol: 0.9, rate: 0.55 }); this.sfx.play('whale_hi', { vol: 1, rate: 0.7 });
+      this.sfx.play('boom1', { vol: 0.9, rate: 0.55 }); this.sfx.play(well ? 'ethereal' : 'whale_hi', { vol: 1, rate: 0.7 });
       this.shake = Math.max(this.shake, 0.8);
       this.score += 500; $('#score').textContent = this.score;
     }
-    if (r === 'kill') { this.sfx.play('roar', { vol: 1, rate: 0.45 }); this.shake = Math.max(this.shake, 1); }
+    if (r === 'kill') { this.sfx.play(well ? 'giant' : 'roar', { vol: 1, rate: 0.45 }); this.shake = Math.max(this.shake, 1); }
   }
   killMote(f, i, quiet) {
     const p = f.posOf(i, new THREE.Vector3()), v = f.velOf(i, new THREE.Vector3()).multiplyScalar(0.3);
@@ -658,7 +792,7 @@ class Game {
     setTimeout(() => {
       if (this.state !== 'dead' || this.inMenu || this.deathN !== deathN) return; // retried or left meanwhile
       $('#dead').classList.toggle('boss', !!this.ck);
-      $('#d-boss').textContent = this.ck && this.ck.sector === 2 ? 'Back to the Veil' : 'Face it again';
+      $('#d-boss').textContent = this.ck && this.ck.sector === 2 && !this.ck.boss ? 'Back to the Well' : 'Face it again';
       $('#d-wave').textContent = this.wave > 4 ? this.wave - 4 : this.wave; $('#d-score').textContent = this.score; $('#d-kills').textContent = this.kills;
       $('#dead').classList.add('on'); document.exitPointerLock && document.exitPointerLock();
     }, 1800);
@@ -693,7 +827,7 @@ class Game {
     // first enemy the line passes through (a little generous: it's a long shot)
     let hit = null, ht = R.range;
     for (const e of this.enemies) {
-      if (e.dead) continue;
+      if (e.dead || e.latched) continue;
       const t = tv.copy(e.pos).sub(from).dot(dir); if (t < 0 || t > ht) continue;
       if (tv.copy(from).addScaledVector(dir, t).distanceTo(e.pos) < e.def.radius * 1.6) { hit = e; ht = t; }
     }
@@ -784,37 +918,48 @@ class Game {
         if (this.jumpT <= 0) this.arrive(false);
       }
       // collisions with enemies
-      for (const e of this.enemies) if (!e.dead && e.pos.distanceTo(P.pos) < e.def.radius + P.def.radius * 0.7) { this.hurt(e.type === 'fighter' ? 40 : 20, e.vel); this.kill(e); }
+      for (const e of this.enemies) if (!e.dead && e.type !== 'brood' && e.pos.distanceTo(P.pos) < e.def.radius + P.def.radius * 0.7) { this.hurt(e.type === 'fighter' || e.def.big ? 40 : 20, e.vel); this.kill(e); }
     } else if (this.state === 'dead') this.deadT += dt;
     this.mouse.dx = this.mouse.dy = 0;
 
     // ---- waves
     if (this.state === 'play') {
-      for (const q of this.spawnQ) if ((q.t -= dt) <= 0) this.spawn(q.type, q.pos);
+      for (const q of this.spawnQ) if ((q.t -= dt) <= 0) { if (q.fn) q.fn(); else this.spawn(q.type, q.pos); }
       this.spawnQ = this.spawnQ.filter(q => q.t > 0);
       this.enemies = this.enemies.filter(e => !e.dead);
       this.flocks = this.flocks.filter(f => !f.dead);
       if (this.enemies.length === 0 && this.flocks.length === 0 && this.spawnQ.length === 0 && !this.spawnPending && !this.boss && !this.won) {
         // a cleared wave patches the ship up: full shields, some hull back
-        if (this.wave === 7 && this.clearedWave !== 7) { this.clearedWave = 7; this.finale(); }
-        else if (this.wave > 0 && this.clearedWave !== this.wave) {
+        if (this.wave > 0 && this.clearedWave !== this.wave) {
           this.clearedWave = this.wave; this.waveT = 6;
           P.shield = P.def.shield; P.hull = Math.min(P.def.hull, P.hull + P.def.hull * 0.45);
           this.banner('WAVE ' + (this.wave > 4 ? this.wave - 4 : this.wave) + ' CLEARED', 'Shields restored · hull patched', 3);
           this.sfx.play('techrise', { vol: 0.4, rate: 0.7 });
         }
         this.waveT -= dt;
-        if (this.wave > 0 && this.wave !== 7 && this.pickedWave !== this.wave && this.waveT < 3) { this.pickedWave = this.wave; this.showPick(); }
+        if (this.wave > 0 && this.pickedWave !== this.wave && this.waveT < 3) { this.pickedWave = this.wave; this.showPick(); }
         if (this.waveT <= 0 && !this.won) { this.nextWave(); this.waveT = 4; }
       }
     }
     // ---- enemies
-    const w = { player: P, enemies: this.enemies, rocks: this.rocks, time: this.time, fireScale: this.fireScale, enemyFire: e => this.enemyFire(e) };
+    const w = this._ew || (this._ew = {
+      player: P, enemies: null, rocks: null, time: 0, fireScale: 1, enemyFire: e => this.enemyFire(e),
+      beamHurt: (n, dir) => this.beamHurt(n, dir),
+      onLatch: () => { this.sfx.play('shield_hit', { vol: 0.5, rate: 0.6 }); this.sfx.play('insectoid', { vol: 0.35, rate: 1.6, minGap: 0.2 }); this.shake = Math.max(this.shake, 0.3); },
+    });
+    w.enemies = this.enemies; w.rocks = this.rocks; w.time = this.time; w.fireScale = this.fireScale;
     for (const e of this.enemies) {
       if (e.dead) continue;
       if (this.state === 'play') e.update(dt, w);
       if (this.rocks.near(e.pos, e.def.radius * 0.5)) { e.hp = 0; this.kill(e); }
+      // the hole takes whatever strays too close
+      else if (this.sector === 2 && !e.latched && e.pos.distanceToSquared(BH_POS) < (1.3 * BH_RS) ** 2) {
+        this.kill(e);
+        if (!this._swallowed) { this._swallowed = true; this.banner('', 'SWALLOWED', 1.4); }
+      }
     }
+    if (this.wellModels && this._bu) this._bu.uTime.value = this.time;
+    if (this.wellModels && !this._bu) this.wellModels.then(M => { this._bu = M.brood.userData.uni; });
     // ---- the swarm
     const G = this;
     const fw = this._fw || (this._fw = {
@@ -849,7 +994,7 @@ class Game {
     this.spearGap = Math.max(0, (this.spearGap || 0) - dt);
     for (const f of this.flocks) { if (this.state === 'play') f.update(dt, fw); f.sync(); }
     if (this.boss) {
-      if (this.state === 'play' || this.boss.dying > 0) this.boss.update(dt, this.bossHooks());
+      if (this.state === 'play' || this.boss.dying > 0) this.boss.update(dt, this.sector === 2 ? this.geodeHooks() : this.bossHooks());
       if (this.boss && this.boss.dead) this.boss = null;
     }
     // ---- sunlight: the ship drinks it; the planet's shadow starves it
@@ -867,7 +1012,7 @@ class Game {
       this._tgtT = 0.15;
       const ad = P.aimDir(tv2); let best = null, bs = -1;
       for (const e of this.enemies) {
-        if (e.dead) continue;
+        if (e.dead || e.latched) continue;
         const to = tv.copy(e.pos).sub(P.pos), d = to.length(); if (d > 6000) continue;
         const s = to.divideScalar(d).dot(ad) - d / 24000;
         if (s > bs) { bs = s; best = e; }
@@ -887,7 +1032,7 @@ class Game {
       if (mb) { mp.mote = mb; mp.dead = false; best = mp; }
       // the leviathan's open weak points beat everything else in the cone
       if (this.boss && !this.boss.dying) {
-        this._wpp = this._wpp || this.boss.weak.map(() => ({ pos: new THREE.Vector3(), vel: new THREE.Vector3(), def: { radius: 30, hp: 1 }, hp: 1, dead: false, wp: null }));
+        this._wpp = this._wpp && this._wpp.length === this.boss.weak.length ? this._wpp : this.boss.weak.map(() => ({ pos: new THREE.Vector3(), vel: new THREE.Vector3(), def: { radius: 30, hp: 1 }, hp: 1, dead: false, wp: null }));
         let wb = null, ws = -1;
         this.boss.weak.forEach((k, j) => {
           if (!k.open || k.hp <= 0) return;
