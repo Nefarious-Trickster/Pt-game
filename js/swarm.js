@@ -148,7 +148,7 @@ export class Flock {
       }
       p[i3] += v[i3] * dt; p[i3 + 1] += v[i3 + 1] * dt; p[i3 + 2] += v[i3 + 2] * dt;
       // sunlight burns them, slowly
-      if (lit > 0.5) { this.hp[i] -= dt * 0.18 * lit; if (this.hp[i] <= 0) { this.kill(i); w.onDie(tv.set(p[i3], p[i3 + 1], p[i3 + 2]), true); continue; } }
+      if (lit > 0.5) { this.hp[i] -= dt * 0.12 * lit; if (this.hp[i] <= 0) { this.kill(i); w.onDie(tv.set(p[i3], p[i3 + 1], p[i3 + 2]), true); continue; } }
       if (this.hitT[i] > 0) this.hitT[i] -= dt;
       cx += p[i3]; cy += p[i3 + 1]; cz += p[i3 + 2]; m++;
     }

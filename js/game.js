@@ -484,7 +484,7 @@ class Game {
         const p = f.posOf(i, new THREE.Vector3()), v = f.velOf(i, new THREE.Vector3());
         f.kill(i); explode(this.fx, p, 0.3, v.clone().multiplyScalar(0.2), new THREE.Color(0.5, 2.2, 1.8));
         this.energy = Math.max(0, this.energy - 0.035);
-        this.hurt(5, v);
+        this.hurt(4, v);
       },
       onDie: (p, burnt) => { if (burnt) this.fx.flashes.add(p.clone(), { size: 6, grow: 1, life: 0.35, color: new THREE.Color(3, 1.6, 0.6) }); },
     });
