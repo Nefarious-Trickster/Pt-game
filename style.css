@@ -177,3 +177,5 @@ body.cine #objective,body.cine #mission{opacity:0!important}
 #mission.on{opacity:1;transform:translate(-50%,0) scale(1)}
 #mission .m-head{font-family:var(--mono);font-size:11px;letter-spacing:.42em;color:var(--teal);text-transform:uppercase;margin-bottom:10px}
 #mission .m-text{font-size:clamp(17px,1.6vw,23px);line-height:1.4;color:#f1ece2}
+/* flying only: no reactor read-outs, no walking crosshair */
+#statusbar,#alerts,#crosshair,#prompt{display:none!important}

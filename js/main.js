@@ -252,13 +252,18 @@ class Game {
       if (e.code === 'Escape' && (this.ui.engOpen || this.ui.readerOpen)) { this.leaveConsole(); return; }
       if (e.code === 'KeyP') { this.pause(!this.paused); return; }
       if (this.paused) return;
-      if (e.code === 'KeyE' && !e.repeat) this.pressE();
+      if (e.code === 'KeyE' && !e.repeat && this.player.mode !== 'seat') this.pressE();
       if (this.player.mode === 'seat' && this.seatId === 'helm') {
         if (e.code === 'KeyX') { this.sys.throttleCmd = 0; this.audio.click(); }
         if (e.code === 'KeyG' && !e.repeat) { this.flight.assist = !this.flight.assist; this.audio.blip(this.flight.assist ? 1400 : 900, 0.05); }
       }
       if (this.story) this.story.event('key', e.code);
     });
+    // mouse wheel: throttle
+    addEventListener('wheel', e => {
+      if (!this.started || this.paused || this.player.mode !== 'seat' || this.flight.locked) return;
+      this.sys.throttleCmd = Math.max(0, Math.min(this.maxThrottle ?? 1, this.sys.throttleCmd - Math.sign(e.deltaY) * 0.05));
+    }, { passive: true });
     $('#p-resume').addEventListener('click', () => this.pause(false));
     $('#v-music').addEventListener('input', e => this.audio.setMusicVolume(+e.target.value));
     $('#v-sfx').addEventListener('input', e => this.audio.setSfxVolume(+e.target.value));
@@ -452,19 +457,17 @@ class Game {
     // helm control
     if (player.mode === 'seat' && this.seatId === 'helm' && !flight.locked) {
       const k = player.keys;
-      flight.input.set((k.KeyS ? 1 : 0) - (k.KeyW ? 1 : 0), (k.KeyA ? 1 : 0) - (k.KeyD ? 1 : 0), (k.KeyZ ? 1 : 0) - (k.KeyC ? 1 : 0));
-      if (k.KeyR) sys.throttleCmd = Math.min(this.maxThrottle ?? 1, sys.throttleCmd + dt * 0.25);
-      if (k.KeyF) sys.throttleCmd = Math.max(0, sys.throttleCmd - dt * 0.35);
+      flight.input.set((k.KeyS || k.ArrowDown ? 1 : 0) - (k.KeyW || k.ArrowUp ? 1 : 0), (k.KeyA || k.ArrowLeft ? 1 : 0) - (k.KeyD || k.ArrowRight ? 1 : 0), (k.KeyQ || k.KeyZ ? 1 : 0) - (k.KeyE || k.KeyC ? 1 : 0));
+      if (k.KeyR || k.ShiftLeft) sys.throttleCmd = Math.min(this.maxThrottle ?? 1, sys.throttleCmd + dt * 0.3);
+      if (k.KeyF || k.ControlLeft) sys.throttleCmd = Math.max(0, sys.throttleCmd - dt * 0.4);
     } else flight.input.set(0, 0, 0);
     if (this.maxThrottle != null) sys.throttleCmd = Math.min(sys.throttleCmd, this.maxThrottle);
 
-    // the reactor, pumps and radiators keep real time on slow machines: step them in slices of at most 0.05 s
-    for (let left = dt > 0 ? Math.max(dt, this.rawDt || dt) : 0; left > 1e-6; left -= 0.05) sys.step(Math.min(0.05, left));
-    if (dt === 0) sys.step(0);
+    // no reactor to manage: once the ship is awake every system runs and the drive follows the throttle
+    sys.auto(dt, !!this.online);
     flight.update(dt, sys, this.ship, this.audio, (s, d) => this.onImpact(s, d));
     const crash = flight.crashCheck();
     if (crash) this.gameOver('IMPACT', crash === 'planet' ? 'The Wren went into Calder\'s atmosphere.' : 'The Wren hit the surface of Ys.');
-    if (sys.hull <= 0) this.gameOver('HULL FAILURE', 'Too many hits. Keep the deflector powered in debris.');
     this.world.update(dt, flight.pos, flight.quat, this.camera);
     {
       const sun = this.world.sun, insideNow = this.ship.interior.visible;

@@ -206,6 +206,25 @@ export class ShipSystems {
     }
   }
 
+  // the flying game: no reactor to babysit. Once online, every system is up and the drive follows the throttle.
+  auto(dt, online) {
+    this.t += dt;
+    for (const id in this.loads) { const l = this.loads[id]; l.on = online; l.powered = online; l.draw = online ? l.mw : 0; }
+    for (const b of ['A', 'B']) { const bus = this.buses[b]; bus.closed = online; bus.tripped = false; bus.over = 0; }
+    this.pumpA.on = this.pumpA.run = this.pumpB.on = this.pumpB.run = online;
+    this.radiators.cmd = online; this.radiators.jammed = false; this.radiators.deploy += ((online ? 1 : 0) - this.radiators.deploy) * Math.min(1, dt / 4);
+    this.shore = !online; this.scrammed = false; this.brownout = false;
+    this.rodAct = this.rodCmd = online ? 48 : 0;
+    this.reactorMW += ((online ? 50 + this.throttleAct * 40 : 0) - this.reactorMW) * Math.min(1, dt / 3);
+    this.coreK += ((online ? 900 : 300) - this.coreK) * Math.min(1, dt / 5);
+    this.loopK += ((online ? 580 : 290) - this.loopK) * Math.min(1, dt / 5);
+    this.genMW = this.reactorMW * 0.42; this.battery = 1; this.hull = 1; this.net = 4;
+    this.loads.drive.mw = online ? 1 + this.throttleAct * 30 : 0;
+    this.flow = online ? 2 : 0;
+    this.throttleAct += ((online ? this.throttleCmd : 0) - this.throttleAct) * Math.min(1, dt / 1.5);
+    this.warn = {};
+  }
+
   get alarmLevel() {
     const w = this.warn || {};
     if (w.coreCrit || w.hull || w.fire || w.tripB || w.tripA || this.meltdown) return 2;

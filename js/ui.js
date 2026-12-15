@@ -182,10 +182,6 @@ export class UI {
     set('#h-err', err == null ? '—' : err.toFixed(1) + '°', err != null && err < 3 ? 'ok' : err != null && err > 30 ? 'warn' : '');
     set('#h-assist', flight.assist ? 'ALIGN' : 'OFF', flight.assist ? 'ok' : '');
     set('#h-thr', Math.round(sys.throttleAct * 100) + '%');
-    const dp = sys.loads.drive;
-    set('#h-dpw', dp.on ? (dp.powered ? dp.mw.toFixed(1) + ' MW' : 'NO POWER') : 'OFF', dp.on && !dp.powered ? 'crit' : '');
-    const df = sys.loads.deflector;
-    set('#h-dfl', df.on ? (df.powered ? 'UP' : 'NO POWER') : 'OFF', df.on && df.powered ? 'ok' : (flight.ringHazard ? 'crit' : ''));
     $('#throttle .fill').style.width = (sys.throttleAct * 100) + '%';
     $('#throttle .cmd').style.left = (sys.throttleCmd * 100) + '%';
     // target marker
