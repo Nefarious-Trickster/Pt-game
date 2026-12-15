@@ -15,6 +15,7 @@ import { Bolts, Particles, Flashes, LightPool, Beams, explode, sparks } from './
 import { Hud } from './hud.js';
 import { Sfx } from './sfx.js';
 import { Flock, loadMote } from './swarm.js';
+import { Leviathan, loadLeviathan, BOSS_SCALE } from './boss.js';
 
 const $ = s => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -69,7 +70,8 @@ class Game {
     const env = this.world.hwEnv;
     const def = SHIPS.interceptor;
     const ek = Object.keys(ENEMIES);
-    const [pm, , ...em] = await Promise.all([shipModel(def.model, def.len, def.rotY, env), loadMote(), ...ek.map(k => shipModel(ENEMIES[k].model, ENEMIES[k].len, ENEMIES[k].rotY, env))]);
+    const [pm, , lev, ...em] = await Promise.all([shipModel(def.model, def.len, def.rotY, env), loadMote(), loadLeviathan(), ...ek.map(k => shipModel(ENEMIES[k].model, ENEMIES[k].len, ENEMIES[k].rotY, env))]);
+    this.levParts = lev;
     this._mcache = Object.fromEntries(ek.map((k, i) => [k, em[i]]));
     this.sunI0 = this.world.sun.intensity;
     this.player = new Pilot(this.scene, def, pm.clone());
@@ -134,13 +136,13 @@ class Game {
       const on = document.pointerLockElement === dom;
       document.body.classList.toggle('locked', on);
       if (on) this.hadLock = true;
-      else if (this.hadLock && this.state === 'play' && !this.paused) this.pause(true);
+      else if (this.hadLock && this.state === 'play' && !this.paused && !$('#won').classList.contains('on')) this.pause(true);
     });
     addEventListener('keydown', e => {
       this.keys[e.code] = true;
       if (e.code === 'Space' && this.state === 'play') e.preventDefault();
       if (e.code === 'KeyP' || (e.code === 'Escape' && this.paused)) this.pause(!this.paused);
-      if ((e.code === 'KeyR' || e.code === 'Enter') && this.state === 'dead' && this.deadT > 1.5) this.restart();
+      if ((e.code === 'KeyR' || e.code === 'Enter') && this.state === 'dead' && this.deadT > 1.5) this.restart(false, !!(this.ck && this.boss));
       if (e.code === 'KeyC' && this.state === 'play' && !this.paused && !e.repeat) this.setWarp(!this.warp);
       if (e.code === 'KeyX' && this.state === 'play') this.railHeld = true;
     });
@@ -152,6 +154,9 @@ class Game {
     $('#v-sens').addEventListener('input', e => { this.sens = +e.target.value; });
     $('#v-q').addEventListener('change', e => this.setQuality(e.target.value));
     $('#d-again').addEventListener('click', () => this.restart());
+    $('#d-boss').addEventListener('click', () => this.restart(false, true));
+    $('#w-again').addEventListener('click', () => this.restart());
+    $('#w-stay').addEventListener('click', () => { $('#won').classList.remove('on'); this.wonShown = false; this.hadLock = false; this.lock(); });
     this.sens = 1;
   }
   pause(on) {
@@ -177,20 +182,29 @@ class Game {
     this.lock();
     this.restart(true);
   }
-  restart(first) {
+  restart(first, atBoss) {
     for (const e of this.enemies) e.dispose();
     for (const f of this.flocks) f.dispose();
+    if (this.boss) { this.boss.dispose(); this.boss = null; }
+    this.won = false; this.wonShown = false; $('#won').classList.remove('on');
     this.enemies = []; this.flocks = []; this.bolts.clear(); this.fx.parts.clear(); this.fx.flashes.clear();
     const sp = this.spawnPoint();
     this.player.reset(sp, new THREE.Quaternion().setFromRotationMatrix(tm.lookAt(sp, V(0, 0, 0), V(0, 1, 0))));
     this.camQ.copy(this.player.aim);
     this.wave = 0; this.clearedWave = 0; this.spawnQ = []; this.spearGap = 3; this.score = 0; this.kills = 0; this.waveT = first ? 3.5 : 2.5; this.target = null; this.lead = null;
-    this.state = 'play'; this.playing = true; this.deadT = 0;
+    this.state = 'play'; this.playing = true; this.deadT = 0; this.runT = 0;
     $('#dead').classList.remove('on');
     $('#score').textContent = '0';
     this.audio.setMood('light', first ? 4 : 2);
     this.warp = false; this.railK = 0; this.railCool = 0; this.passT = 0;
     this.lock();
+    if (atBoss && this.ck) {
+      // the checkpoint: straight back to the leviathan, with the score you brought to it
+      this.wave = 3; this.clearedWave = 3; this.waveT = 2; this.score = this.ck.score; this.kills = this.ck.kills; this.runT = this.ck.runT;
+      $('#score').textContent = this.score;
+      return;
+    }
+    this.ck = null;
     this.banner('THE SEAM', 'Hold the rings', 3.2);
   }
   banner(head, sub, t = 2.6) {
@@ -201,6 +215,7 @@ class Game {
   nextWave() {
     this.wave++;
     const n = this.wave, P = this.player;
+    if (n === 4 && !this.won) return this.spawnBoss();
     const flocks = n >= 3 ? 2 : 1, size = [0, 40, 50, 40][Math.min(3, n)] || 46, fighters = n >= 2 ? Math.min(4, n - 1) : 0, drones = 0;
     this.fireScale = Math.max(0.8, 1 - n * 0.04);
     this.banner('WAVE ' + n, flocks > 1 ? flocks + ' swarms rising' : 'The swarm is rising');
@@ -233,6 +248,77 @@ class Game {
     return this._night;
   }
   sunlit(p) { return this.world.occludesSun(tv3.copy(p).add(ARENA)) ? 0 : 1; }
+  bossHooks() {
+    if (this._bw) return this._bw;
+    const P = this.player, B = () => this.boss;
+    return (this._bw = {
+      player: P,
+      flockCount: () => this.flocks.filter(f => !f.dead).length,
+      brood: (pos, n) => {
+        const f = new Flock(this.scene, n, pos.clone(), { hue: 0.5 + (Math.random() - 0.5) * 0.08, speed: 235, aggression: 0.9 });
+        this.flocks.push(f);
+        this.fx.flashes.add(pos, { size: 160, grow: 1.5, life: 0.8, color: new THREE.Color(0.4, 2.2, 2.0) });
+        this.sfx.play('insectoid', { vol: 0.7, rate: 0.75, pan: this.pan(pos) });
+      },
+      onWindup: kind => {
+        const p = B().pos;
+        if (kind === 'lunge') { this.sfx.play('roar', { vol: 0.9, rate: 0.6, pan: this.pan(p) }); this.shake = Math.max(this.shake, 0.4); }
+        else if (kind === 'volley') this.sfx.play('whale_mid', { vol: 0.55, rate: 1.15, pan: this.pan(p) });
+        else this.sfx.play('whale_ans', { vol: 0.6, rate: 0.9, pan: this.pan(p) });
+      },
+      onSpore: pos => {
+        this.fx.flashes.add(pos, { size: 90, grow: 1.2, life: 0.5, color: new THREE.Color(0.6, 2.6, 2.4) });
+        this.sfx.play('ethereal', { vol: 0.5, rate: 1.6, pan: this.pan(pos) }); this.sfx.play('pulse', { vol: 0.5, rate: 0.5, pan: this.pan(pos) });
+      },
+      onLunge: () => { this.sfx.play('vortex', { vol: 0.9, rate: 0.6 }); this.sfx.play('fly_pass', { vol: 0.8, rate: 0.55 }); },
+      onBody: (dmg, v) => { this.hurt(dmg, v); this.shake = Math.max(this.shake, dmg > 30 ? 1.1 : 0.5); if (dmg > 30) this.sfx.play('boom1', { vol: 0.8, rate: 0.6 }); },
+      onSporeHit: (dmg, v, p) => { explode(this.fx, p.clone(), 0.4, new THREE.Vector3(), new THREE.Color(0.6, 2.6, 2.4)); this.hurt(dmg, v); },
+      onCall: (name, p) => {
+        const d = p.distanceTo(P.pos);
+        this.sfx.play(name, { vol: Math.min(0.85, 900 / Math.max(300, d)), rate: 0.85 + Math.random() * 0.2, pan: this.pan(p), lp: d > 2500 ? 1400 : 0 });
+      },
+      onPhase: () => {
+        this.banner('', 'The heart is open', 2.4);
+        this.sfx.play('roar', { vol: 1, rate: 0.5 }); this.sfx.play('giant', { vol: 0.8, rate: 0.7 });
+        this.shake = Math.max(this.shake, 0.9);
+        P.shield = P.def.shield; // a breath before the worst of it
+      },
+      onDeathBlast: (p, big) => {
+        explode(this.fx, p, big ? 6 : 1.6, new THREE.Vector3(), big ? new THREE.Color(3, 1.2, 2.4) : new THREE.Color(0.6, 2.6, 2.4));
+        this.lights.flash(p, big ? 4e6 : 4e5, big ? 1.6 : 0.5, big ? 0xff9ad0 : 0x80ffe8, big ? 4000 : 1500);
+        const d = p.distanceTo(P.pos);
+        this.sfx.play(big ? 'boom1' : ['boom2', 'boom3'][(Math.random() * 2) | 0], { vol: Math.min(1, 1600 / Math.max(400, d)) * (big ? 1 : 0.6), rate: big ? 0.45 : 0.6 + Math.random() * 0.2, pan: this.pan(p) });
+        if (big) { this.sfx.play('whale_lo', { vol: 1, rate: 0.6 }); this.shake = Math.max(this.shake, 1.3); this.slowmo = 0.45; }
+      },
+      onDead: () => this.victory(),
+    });
+  }
+  victory() {
+    this.won = true;
+    // the swarm dies with its mother
+    for (const f of this.flocks) for (let i = 0; i < f.n; i++) if (f.alive[i]) this.killMote(f, i, true);
+    this.audio.setMood('victory', 2.5);
+    this.score += 2500; $('#score').textContent = this.score;
+    setTimeout(() => {
+      if (!this.won || this.player.dead) return;
+      $('#w-score').textContent = this.score; $('#w-kills').textContent = this.kills;
+      $('#w-time').textContent = Math.floor(this.runT / 60) + ':' + String(Math.floor(this.runT % 60)).padStart(2, '0');
+      $('#won').classList.add('on'); this.wonShown = true; this.firing = false; document.exitPointerLock && document.exitPointerLock();
+    }, 5000);
+  }
+  // the mother of the swarm: wakes far out, ahead, and comes to you
+  spawnBoss() {
+    const P = this.player;
+    const dir = P.forward.clone().setY(0).normalize().applyAxisAngle(V(0, 1, 0), (Math.random() - 0.5) * 0.8);
+    const pos = P.pos.clone().addScaledVector(dir, 4200).add(V(0, 500, 0));
+    this.ck = { score: this.score, kills: this.kills, runT: this.runT };
+    this.boss = new Leviathan(this.scene, this.levParts, pos, this.world.hwEnv);
+    this.setWarp(false);
+    this.audio.setMood('boss', 3);
+    this.banner('LEVIATHAN', '', 4);
+    this.sfx.play('giant', { vol: 0.9, rate: 0.55 }); setTimeout(() => this.sfx.play('whale_lo', { vol: 0.9, rate: 0.8 }), 900);
+    this.shake = Math.max(this.shake, 0.6);
+  }
   spawn(type, pos) {
     if (this.state !== 'play') return;
     const def = ENEMIES[type], mc = this._mcache || (this._mcache = {});
@@ -291,6 +377,10 @@ class Game {
         if (e.hp <= 0) this.kill(e);
         return true;
       }
+      if (this.boss) {
+        const h = this.boss.hitSegment(b.prev, b.p);
+        if (h) { this.hitBoss(h, b.dmg, b.v, false); return true; }
+      }
       for (const f of this.flocks) {
         const i = f.hitSegment(b.prev, b.p, b.team === 0 ? 7 : 4); if (i < 0) continue;
         sparks(this.fx, b.p.clone(), b.v.clone().normalize().negate(), 4, new THREE.Color(0.6, 3, 2.4));
@@ -334,6 +424,29 @@ class Game {
     this.shake = Math.max(this.shake, Math.min(0.5, 60 / Math.max(30, d)));
     e.dispose();
   }
+  // a hit on the leviathan: weak points take it, the armoured hide shrugs it off
+  hitBoss(h, dmg, v, rail) {
+    const B = this.boss, nrm = v.clone().normalize().negate();
+    if (h.k < 0 || !B.weak[h.k].open) {
+      sparks(this.fx, h.p.clone(), nrm, rail ? 14 : 3, new THREE.Color(1.2, 1.4, 1.6));
+      this.sfx.play('shield_hit', { vol: rail ? 0.4 : 0.05, rate: rail ? 0.6 : 3, minGap: 0.06 });
+      return;
+    }
+    const r = B.damage(h.k, dmg, this.bossHooks());
+    const col = B.weak[h.k].color.clone();
+    sparks(this.fx, h.p.clone(), nrm, rail ? 26 : 6, col);
+    this.hud.hit(r === 'burst' || r === 'kill');
+    this.score += Math.round(dmg * 0.2); $('#score').textContent = this.score;
+    this.sfx.play('alien_death', { vol: rail ? 0.6 : 0.12, rate: rail ? 0.7 : 1.5 + Math.random() * 0.3, minGap: 0.07, pan: this.pan(h.p) });
+    if (r === 'burst') {
+      explode(this.fx, h.p.clone(), 3, new THREE.Vector3(), col);
+      this.lights.flash(h.p, 2e6, 0.8, 0x80e8ff, 2500);
+      this.sfx.play('boom1', { vol: 0.9, rate: 0.55 }); this.sfx.play('whale_hi', { vol: 1, rate: 0.7 });
+      this.shake = Math.max(this.shake, 0.8);
+      this.score += 500; $('#score').textContent = this.score;
+    }
+    if (r === 'kill') { this.sfx.play('roar', { vol: 1, rate: 0.45 }); this.shake = Math.max(this.shake, 1); }
+  }
   killMote(f, i, quiet) {
     const p = f.posOf(i, new THREE.Vector3()), v = f.velOf(i, new THREE.Vector3()).multiplyScalar(0.3);
     f.kill(i);
@@ -354,6 +467,7 @@ class Game {
     this.state = 'dead'; this.deadT = 0; this.firing = false;
     this.audio.setMood('awe', 3);
     setTimeout(() => {
+      $('#dead').classList.toggle('boss', !!this.ck && !!this.boss);
       $('#d-wave').textContent = this.wave; $('#d-score').textContent = this.score; $('#d-kills').textContent = this.kills;
       $('#dead').classList.add('on'); document.exitPointerLock && document.exitPointerLock();
     }, 1800);
@@ -361,7 +475,7 @@ class Game {
 
   setWarp(on) {
     if (on === !!this.warp) return;
-    if (on && (this.enemies.some(e => !e.dead && e.pos.distanceTo(this.player.pos) < 1600) || this.flocks.some(f => f.center.distanceTo(this.player.pos) < 1400))) { this.banner('', 'Too close to the swarm to cruise', 1.4); return; }
+    if (on && (this.enemies.some(e => !e.dead && e.pos.distanceTo(this.player.pos) < 1600) || this.flocks.some(f => f.center.distanceTo(this.player.pos) < 1400) || (this.boss && this.boss.pos.distanceTo(this.player.pos) < 3000))) { this.banner('', 'Too close to the swarm to cruise', 1.4); return; }
     this.warp = on;
     if (on) { this.sfx.play('techrise', { vol: 0.5, rate: 0.8 }); this.sfx.play('vortex', { vol: 0.9, rate: 1.1 }); }
     else if (this.player.warpK > 0.2) { this.sfx.play('humdown', { vol: 0.5, rate: 0.9 }); this.shake = Math.max(this.shake, 0.35); }
@@ -392,8 +506,11 @@ class Game {
       const t = tv.copy(e.pos).sub(from).dot(dir); if (t < 0 || t > ht) continue;
       if (tv.copy(from).addScaledVector(dir, t).distanceTo(e.pos) < e.def.radius * 1.6) { hit = e; ht = t; }
     }
+    let bh = null;
+    if (this.boss) { bh = this.boss.lineHit(from, dir, ht); if (bh && bh.t < ht) { ht = bh.t; hit = null; } else bh = null; }
     const to = from.clone().addScaledVector(dir, ht);
     this.beams.fire(from, to, R.color);
+    if (bh) this.hitBoss(bh, R.dmg, dir.clone().multiplyScalar(2000), true);
     this.fx.flashes.add(from, { size: 9, grow: 2, life: 0.18, color: R.color.clone().multiplyScalar(0.6) });
     this.lights.flash(from, 4e4, 0.25, 0x9cc4ff, 300);
     this.sfx.play('rail_fire', { vol: 0.75, rate: 0.85, jitter: 0.03 }); this.sfx.play('rail_fire2', { vol: 0.6, rate: 0.9 });
@@ -431,6 +548,7 @@ class Game {
     const P = this.player, k = this.keys;
     // ---- player
     if (this.state === 'play') {
+      this.runT += dt;
       const sens = 0.0021 * (this.sens || 1);
       if (document.pointerLockElement !== this.renderer.domElement && !this.paused) {
         const st = v => Math.sign(v) * Math.max(0, Math.min(1, (Math.abs(v) - 0.05) / 0.75)) ** 1.5 * 1100 * dt;
@@ -473,7 +591,7 @@ class Game {
       this.spawnQ = this.spawnQ.filter(q => q.t > 0);
       this.enemies = this.enemies.filter(e => !e.dead);
       this.flocks = this.flocks.filter(f => !f.dead);
-      if (this.enemies.length === 0 && this.flocks.length === 0 && this.spawnQ.length === 0 && !this.spawnPending) {
+      if (this.enemies.length === 0 && this.flocks.length === 0 && this.spawnQ.length === 0 && !this.spawnPending && !this.boss && !this.won) {
         // a cleared wave patches the ship up: full shields, some hull back
         if (this.wave > 0 && this.clearedWave !== this.wave) {
           this.clearedWave = this.wave; this.waveT = 6;
@@ -508,7 +626,7 @@ class Game {
       onRam: (i, f) => {
         const p = f.posOf(i, new THREE.Vector3()), v = f.velOf(i, new THREE.Vector3());
         f.kill(i); explode(this.fx, p, 0.3, v.clone().multiplyScalar(0.2), new THREE.Color(0.5, 2.2, 1.8));
-        this.hurt(9 + 3 * Math.min(4, this.wave), v);
+        this.hurt(8 + 2.5 * Math.min(3, this.wave), v);
       },
       // the flock breaks when it's thinned out: the stragglers burn out together
       onDie: (p, f) => {
@@ -523,6 +641,10 @@ class Game {
     });
     this.spearGap = Math.max(0, (this.spearGap || 0) - dt);
     for (const f of this.flocks) { if (this.state === 'play') f.update(dt, fw); f.sync(); }
+    if (this.boss) {
+      if (this.state === 'play' || this.boss.dying > 0) this.boss.update(dt, this.bossHooks());
+      if (this.boss && this.boss.dead) this.boss = null;
+    }
     // ---- sunlight: the ship drinks it; the planet's shadow starves it
     if (this.state === 'play') {
       const lit = this.sunlit(P.pos);
@@ -556,9 +678,25 @@ class Game {
         }
       }
       if (mb) { mp.mote = mb; mp.dead = false; best = mp; }
+      // the leviathan's open weak points beat everything else in the cone
+      if (this.boss && !this.boss.dying) {
+        this._wpp = this._wpp || this.boss.weak.map(() => ({ pos: new THREE.Vector3(), vel: new THREE.Vector3(), def: { radius: 30, hp: 1 }, hp: 1, dead: false, wp: null }));
+        let wb = null, ws = -1;
+        this.boss.weak.forEach((k, j) => {
+          if (!k.open || k.hp <= 0) return;
+          const to = tv.copy(k.world).sub(P.pos), d = to.length(); if (d > 6000) return;
+          const s = to.divideScalar(d).dot(ad);
+          if (s > 0.94 && s > ws) { ws = s; wb = j; }
+        });
+        if (wb !== null) { const pr = this._wpp[wb]; pr.wp = wb; pr.dead = false; best = pr; }
+      }
       if (best && (best !== this.target || (best.mote && this._lastMote !== best.mote[1])) && best.pos.distanceTo(P.pos) < 2500) this.sfx.play('ui_lock', { vol: 0.1, rate: 1.2, minGap: 0.5 });
       this._lastMote = best && best.mote ? best.mote[1] : -1;
       this.target = best;
+    }
+    if (this.target && this.target.wp !== undefined && this.target.wp !== null) {
+      const k = this.boss && this.boss.weak[this.target.wp];
+      if (!k || k.hp <= 0 || this.boss.dying) this.target.dead = true; else { this.target.pos.copy(k.world); this.target.vel.copy(k.vel); }
     }
     if (this.target && this.target.mote) {
       const [f, i] = this.target.mote;

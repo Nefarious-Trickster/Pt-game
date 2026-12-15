@@ -21,7 +21,7 @@ export class Hud {
   draw(dt, g) {
     const x = this.x, W = this.w, H = this.h, cam = g.camera, P = g.player;
     x.clearRect(0, 0, W, H);
-    if (!g.playing || P.dead) return;
+    if (!g.playing || P.dead || g.wonShown) return;
     x.lineCap = 'round';
     // enemies: brackets on screen, arrows at the edge when off it
     const cx = W / 2, cy = H / 2, R = Math.min(W, H) * 0.42;
@@ -83,6 +83,44 @@ export class Hud {
         }
         x.font = '600 11px "IBM Plex Mono", monospace'; x.textAlign = 'center'; x.fillStyle = `rgba(255,90,70,${pulse})`;
         x.fillText('INCOMING · MOVE', cx, cy - R * 0.62);
+      }
+    }
+    // the leviathan: weak points, its bearing, its health, and what it's about to do
+    const B = g.boss;
+    if (B && !B.dead) {
+      const pulse = 0.55 + 0.45 * Math.sin(g.time * 18);
+      const s = this.proj(B.pos, cam), on = !s.behind && s.x > 0 && s.x < W && s.y > 0 && s.y < H;
+      if (!on) {
+        let ax = s.nx, ay = -s.ny; if (s.behind) { ax = -ax; ay = -ay; }
+        const a = Math.atan2(ay, ax), px = cx + Math.cos(a) * R, py = cy + Math.sin(a) * R;
+        x.save(); x.translate(px, py); x.rotate(a); x.fillStyle = 'rgba(210,150,255,0.85)';
+        x.beginPath(); x.moveTo(15, 0); x.lineTo(-8, -11); x.lineTo(-8, 11); x.closePath(); x.fill(); x.restore();
+      }
+      if (!B.dying) for (const k of B.weak) {
+        if (!k.open || k.hp <= 0) continue;
+        const q = this.proj(k.world, cam); if (q.behind || q.x < 0 || q.x > W || q.y < 0 || q.y > H) continue;
+        const heart = k.key === 'heart', r = heart ? 15 : 11;
+        x.strokeStyle = heart ? `rgba(255,140,210,${0.6 + 0.4 * pulse})` : 'rgba(150,240,255,0.9)'; x.lineWidth = 1.6;
+        x.beginPath(); x.moveTo(q.x, q.y - r); x.lineTo(q.x + r, q.y); x.lineTo(q.x, q.y + r); x.lineTo(q.x - r, q.y); x.closePath(); x.stroke();
+        x.lineWidth = 2.4; x.beginPath(); x.arc(q.x, q.y, r + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * k.hp / k.max); x.stroke();
+      }
+      // health: one segment per weak point
+      if (!B.dying) {
+      const bw2 = Math.min(420, W * 0.34), bx2 = cx - bw2 / 2, by2 = 96, gap = 6, segW = (bw2 - gap * 2) / 3;
+      x.fillStyle = 'rgba(225,200,255,0.75)'; x.font = '500 9.5px "IBM Plex Mono", monospace'; x.textAlign = 'center';
+      x.fillText('LEVIATHAN', cx, by2 - 6);
+      B.weak.forEach((k, j) => {
+        const sx = bx2 + j * (segW + gap);
+        x.fillStyle = 'rgba(10,12,18,0.55)'; x.fillRect(sx, by2, segW, 4);
+        x.fillStyle = k.key === 'heart' ? (k.open ? '#ff8cd2' : 'rgba(255,140,210,0.25)') : '#8fe6ff';
+        x.fillRect(sx, by2, segW * Math.max(0, k.hp) / k.max, 4);
+      });
+      }
+      const a = B.act;
+      if (a && !a.go && !B.dying) {
+        x.font = '600 11px "IBM Plex Mono", monospace'; x.textAlign = 'center';
+        if (a.kind === 'lunge') { x.fillStyle = `rgba(255,90,70,${pulse})`; x.fillText('IT\'S COMING · MOVE', cx, cy - R * 0.62); }
+        else if (a.kind === 'volley') { x.fillStyle = `rgba(140,255,230,${pulse})`; x.fillText('SPORES · BREAK YOUR LINE', cx, cy - R * 0.62); }
       }
     }
     // lead pip on the target

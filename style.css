@@ -50,13 +50,19 @@ button{font-family:var(--mono);cursor:pointer}
 #keys{position:fixed;left:26px;bottom:20px;z-index:11;font-family:var(--mono);font-size:10px;line-height:1.7;letter-spacing:.12em;color:rgba(200,220,218,.45);pointer-events:none}
 #dead{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,rgba(20,4,2,.35),rgba(0,0,0,.75));opacity:0;pointer-events:none;transition:opacity 1.2s}
 #dead.on{opacity:1;pointer-events:auto}
+#won{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,rgba(2,6,14,.62),rgba(0,0,0,.8));opacity:0;pointer-events:none;transition:opacity 2.4s}
+#won.on{opacity:1;pointer-events:auto}
+#won .d-head{color:#d8f4ff}
 .d-inner{text-align:center;font-family:var(--mono)}
 .d-head{font-family:var(--serif);font-weight:300;font-size:min(7vw,60px);letter-spacing:.34em;padding-left:.34em;color:#ffd6c8}
 .d-stats{display:flex;gap:46px;justify-content:center;margin:28px 0 34px;font-size:10px;letter-spacing:.3em;color:var(--dim)}
 .d-stats b{display:block;font-family:var(--serif);font-weight:300;font-size:36px;letter-spacing:.06em;color:#f1ece2;margin-top:6px}
-#d-again{background:none;border:1px solid rgba(255,255,255,.4);color:#fff;padding:13px 40px;font-size:13px;letter-spacing:.24em}
-#d-again:hover{background:rgba(255,255,255,.08)}
+#d-again,#d-boss,#w-again,#w-stay{background:none;border:1px solid rgba(255,255,255,.4);color:#fff;padding:13px 40px;font-size:13px;letter-spacing:.24em}
+#d-again:hover,#d-boss:hover,#w-again:hover,#w-stay:hover{background:rgba(255,255,255,.08)}
 .d-hint{margin-top:14px;font-size:10px;letter-spacing:.2em;color:var(--dim)}
 body:not(.playing) #topbar,body:not(.playing) #keys,body:not(.playing) #hudcv{display:none}
 #keys{transition:opacity 2s} body.playing.settled #keys{opacity:.0}
 body.playing{cursor:crosshair}
+#w-stay{margin-left:14px;border-color:rgba(255,255,255,.2);color:rgba(255,255,255,.75)}
+#d-boss{display:none;margin-right:14px}
+#dead.boss #d-boss{display:inline-block}
