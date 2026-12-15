@@ -112,12 +112,23 @@ class Game {
     this.lock = lock;
     dom.addEventListener('mousedown', e => {
       if (this.state !== 'play') return;
-      if (document.pointerLockElement !== dom) { lock(); return; }
+      if (document.pointerLockElement !== dom) lock();
       if (e.button === 0) this.firing = true;
     });
     addEventListener('mouseup', e => { if (e.button === 0) this.firing = false; });
-    addEventListener('mousemove', e => { if (document.pointerLockElement === dom && this.state === 'play' && !this.paused) { this.mouse.dx += e.movementX; this.mouse.dy += e.movementY; } });
-    document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement !== dom && this.state === 'play' && !this.paused) this.pause(true); });
+    // With pointer lock, raw mouse deltas steer. If the frame refuses the lock, the cursor's offset from
+    // the screen centre acts as a stick instead (see step()).
+    this.cursor = { x: 0, y: 0 };
+    addEventListener('mousemove', e => {
+      this.cursor.x = e.clientX / innerWidth * 2 - 1; this.cursor.y = e.clientY / innerHeight * 2 - 1;
+      if (document.pointerLockElement === dom && this.state === 'play' && !this.paused) { this.mouse.dx += e.movementX; this.mouse.dy += e.movementY; }
+    });
+    document.addEventListener('pointerlockchange', () => {
+      const on = document.pointerLockElement === dom;
+      document.body.classList.toggle('locked', on);
+      if (on) this.hadLock = true;
+      else if (this.hadLock && this.state === 'play' && !this.paused) this.pause(true);
+    });
     addEventListener('keydown', e => {
       this.keys[e.code] = true;
       if (e.code === 'Space' && this.state === 'play') e.preventDefault();
@@ -139,7 +150,7 @@ class Game {
     this.paused = on;
     $('#pause').classList.toggle('on', on);
     this.firing = false;
-    if (on) { document.exitPointerLock && document.exitPointerLock(); this.audio.ctx && this.audio.ctx.suspend(); this.audio.rec && this.audio.rec.el.pause(); }
+    if (on) { this.hadLock = false; document.exitPointerLock && document.exitPointerLock(); this.audio.ctx && this.audio.ctx.suspend(); this.audio.rec && this.audio.rec.el.pause(); }
     else { this.audio.ctx && this.audio.ctx.resume(); this.audio.rec && this.audio.rec.el.play().catch(() => {}); this.lock(); }
   }
 
@@ -314,6 +325,10 @@ class Game {
     // ---- player
     if (this.state === 'play') {
       const sens = 0.0021 * (this.sens || 1);
+      if (document.pointerLockElement !== this.renderer.domElement && !this.paused) {
+        const st = v => Math.sign(v) * Math.max(0, Math.min(1, (Math.abs(v) - 0.05) / 0.75)) ** 1.5 * 1100 * dt;
+        this.mouse.dx += st(this.cursor.x); this.mouse.dy += st(this.cursor.y);
+      }
       P.look(this.mouse.dx, this.mouse.dy, sens);
       const inp = {
         boost: k.KeyW || k.Space, brake: k.KeyS, strafe: (k.KeyD ? 1 : 0) - (k.KeyA ? 1 : 0), lift: (k.KeyR ? 1 : 0) - (k.KeyF ? 1 : 0),

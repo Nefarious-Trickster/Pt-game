@@ -59,3 +59,4 @@ button{font-family:var(--mono);cursor:pointer}
 .d-hint{margin-top:14px;font-size:10px;letter-spacing:.2em;color:var(--dim)}
 body:not(.playing) #topbar,body:not(.playing) #keys,body:not(.playing) #hudcv{display:none}
 #keys{transition:opacity 2s} body.playing.settled #keys{opacity:.0}
+body.playing{cursor:crosshair}
