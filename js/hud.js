@@ -26,7 +26,7 @@ export class Hud {
     // enemies: brackets on screen, arrows at the edge when off it
     const cx = W / 2, cy = H / 2, R = Math.min(W, H) * 0.42;
     for (const e of g.enemies) {
-      if (e.dead) continue;
+      if (e.dead || (g.sector === 2 && e.veiled)) continue;
       const s = this.proj(e.pos, cam), dist = e.pos.distanceTo(P.pos);
       const on = !s.behind && s.x > 0 && s.x < W && s.y > 0 && s.y < H;
       const col = e === g.target ? WARM : 'rgba(255,120,95,0.85)';
@@ -48,7 +48,7 @@ export class Hud {
     }
     // swarms: a loose ring around each murmuration, an arrow when it's off screen
     for (const f of g.flocks || []) {
-      if (f.dead) continue;
+      if (f.dead || (g.sector === 2 && f.veiled)) continue;
       const s = this.proj(f.center, cam), dist = f.center.distanceTo(P.pos);
       const on = !s.behind && s.x > 0 && s.x < W && s.y > 0 && s.y < H;
       if (on) {
@@ -158,6 +158,16 @@ export class Hud {
     bar(by, P.shield / P.def.shield, '#7fd6ff', 'SHIELD');
     bar(by + 11, P.hull / P.def.hull, P.hull < P.def.hull * 0.3 ? RED : '#f2efe6', 'HULL');
     bar(by + 22, P.boostE, P.boostLock > 0 ? RED : WARM, 'BOOST');
+    // the dust: you're hidden, your sensors are blind, and the static is building
+    const inDust = g.sector === 2 && g.dust > 0.22;
+    if (g.sector === 2 && (inDust || g.charge > 0.02)) {
+      const k = Math.min(1, g.charge), fl = k > 0.75 ? 0.6 + 0.4 * Math.sin(g.time * 30) : 1;
+      bar(by - 22, k, `rgba(150,190,255,${0.85 * fl})`, 'STATIC');
+      if (inDust) {
+        x.fillStyle = g.hidden ? `rgba(170,200,255,${0.75 * fl})` : 'rgba(255,170,120,0.85)'; x.font = '500 10.5px "IBM Plex Mono", monospace'; x.textAlign = 'center';
+        x.fillText(k > 0.75 ? 'DISCHARGE IMMINENT · GET CLEAR' : g.hidden ? 'IN THE DUST · UNSEEN · SENSORS BLIND' : 'FIRING · THEY SEE YOU', cx, by - 32);
+      }
+    }
     if (g.railCool > 0) bar(by - 11, 1 - g.railCool / P.def.rail.cool, 'rgba(150,200,255,0.5)', 'RAIL');
     // speed
     x.fillStyle = DIM; x.textAlign = 'left'; x.font = '500 11px "IBM Plex Mono", monospace';

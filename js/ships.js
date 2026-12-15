@@ -51,6 +51,8 @@ export function shipModel(name, len, rotY, envMap) {
       for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
         if (envMap) { m.envMap = envMap; m.envMapIntensity = 0.9; }
         if (m.emissive && m.emissiveMap) m.emissiveIntensity = Math.max(m.emissiveIntensity, 2.2);
+        // hulls exported as 'blend' but fully opaque: draw them solid, or anything transparent behind (the ring sheet) paints over them
+        if (m.transparent && m.opacity >= 1 && !m.alphaMap) { m.transparent = false; m.depthWrite = true; }
         m.needsUpdate = true;
       }
     });

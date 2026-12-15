@@ -1,7 +1,6 @@
 // LONGLIGHT: third-person space combat. Phase 1: one fighter against the swarm, in the Seam of the rings.
 import * as THREE from 'three';
 import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
@@ -18,6 +17,7 @@ import { Flock, loadMote } from './swarm.js';
 import { Leviathan, loadLeviathan, BOSS_SCALE } from './boss.js';
 import { buildDef, offer, ROMAN, UPGRADES } from './upgrades.js';
 import { Nebula, STAR_DIR } from './nebula.js';
+import { Gas, SceneVolumePass, tagFx } from './volume.js';
 
 const $ = s => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -58,6 +58,9 @@ class Game {
     this.lights = new LightPool(this.scene, 4);
     this.beams = new Beams(this.scene);
     this.camQ = new THREE.Quaternion(); this.camVel = new THREE.Vector3();
+    this.gas = new Gas(STAR_DIR);
+    this.ghost = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), dead: false };
+    this.hidden = false; this.dust = 0; this.charge = 0; this.strikeT = 4;
     this._post();
     this._input();
     addEventListener('resize', () => this.resize());
@@ -75,7 +78,7 @@ class Game {
     const ek = Object.keys(ENEMIES);
     const [pm, , lev, ...em] = await Promise.all([shipModel(def.model, def.len, def.rotY, env), loadMote(), loadLeviathan(), ...ek.map(k => shipModel(ENEMIES[k].model, ENEMIES[k].len, ENEMIES[k].rotY, env))]);
     this.levParts = lev;
-    this.nebula = new Nebula(this.scene, this.world.sky, this.world.debris);
+    this.nebula = new Nebula(this.scene, this.world.sky);
     this._mcache = Object.fromEntries(ek.map((k, i) => [k, em[i]]));
     this.sunI0 = this.world.sun.intensity;
     this.player = new Pilot(this.scene, def, pm.clone());
@@ -91,7 +94,7 @@ class Game {
     const r = this.renderer, size = r.getDrawingBufferSize(new THREE.Vector2());
     const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
     const comp = this.composer = new EffectComposer(r, rt);
-    comp.addPass(new RenderPass(this.scene, this.camera));
+    comp.addPass(this.volPass = new SceneVolumePass(this.scene, this.camera, this.gas));
     comp.addPass(new ShaderPass(SanitizeShader));
     this.bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.7, 0.55, 0.82);
     comp.addPass(this.bloom);
@@ -113,6 +116,7 @@ class Game {
     this.resCap = q === 'high' ? Math.min(1.5, devicePixelRatio) : q === 'med' ? 1 : 0.75;
     this.renderer.setPixelRatio(Math.min(this.renderer.getPixelRatio(), this.resCap));
     this.world.sun.castShadow = q !== 'low';
+    if (this.volPass) this.volPass.scale = q === 'high' ? 0.5 : q === 'med' ? 0.4 : 0.3;
     this.resize();
   }
 
@@ -208,7 +212,7 @@ class Game {
     this.audio.setMood('light', first ? 4 : 2);
     this.warp = false; this.railK = 0; this.railCool = 0; this.passT = 0;
     this.lock();
-    this.jumpT = 0;
+    this.jumpT = 0; this.hidden = false; this.charge = 0;
     if (atBoss && this.ck && this.ck.sector === 2) {
       this.score = this.ck.score; this.kills = this.ck.kills; this.runT = this.ck.runT; $('#score').textContent = this.score;
       this.arrive(true);
@@ -326,9 +330,62 @@ class Game {
     W.root.visible = !neb; W.skyMesh.visible = !neb; W.setDebris(!neb);
     this.nebula.show(neb);
     this.rocks = neb ? (this._nebRocks || (this._nebRocks = new Rocks(this.nebula.rockList, 320))) : this.ringRocks;
+    this.gas.on = neb; this.hidden = false; this.dust = 0; this.charge = 0;
+    W.dustMat.uniforms.uAmt.value = neb ? 0.55 : 0.3;
     W.sun.color.set(neb ? 0xdbe6ff : 0xfff1de);
     W.planetshine.color.set(neb ? 0x8c5440 : 0x6a7c90); W.planetshine.groundColor.set(neb ? 0x123040 : 0x1b130d); W.planetshine.intensity = neb ? 0.32 : 0.12;
     this.light = 1;
+  }
+  // the dust: inside a column nothing can see you, but its static builds on the hull until it discharges
+  dustStep(dt) {
+    const P = this.player, d = this.gas.density(P.pos);
+    this.dust += (d - this.dust) * Math.min(1, dt * 5);
+    const was = this.hidden;
+    this.revealT = Math.max(0, (this.revealT || 0) - dt);
+    this.hidden = this.dust > 0.22 && !P.dead && this.revealT <= 0;
+    if (this.revealT > 0) this.ghost.pos.copy(P.pos);
+    if (this.hidden && !was) {
+      this.ghost.pos.copy(P.pos); this.ghost.vel.copy(P.vel).multiplyScalar(0.3);
+      this.sfx.play('humdown', { vol: 0.3, rate: 0.55 });
+    }
+    if (this.dust > 0.22 && !P.dead) {
+      if (this.hidden) this.ghost.pos.addScaledVector(this.ghost.vel, dt);
+      this.charge += dt / 6.5;
+      if (Math.random() < dt * (0.8 + this.charge * 12)) {
+        const p = P.pos.clone().add(new THREE.Vector3().randomDirection().multiplyScalar(4 + Math.random() * 7));
+        this.fx.flashes.add(p, { size: 1.5 + this.charge * 3, grow: 0.5, life: 0.07, color: new THREE.Color(1.5, 2.2, 4) });
+        this.sfx.play('scatter', { vol: 0.08 + 0.3 * this.charge, rate: 1.6 + Math.random() * 0.6, minGap: 0.07, lp: 5000 });
+      }
+      if (this.charge >= 1) { this.charge = 0.3; this.strike(P.pos.clone(), true); }
+    } else this.charge = Math.max(0, this.charge - dt / 3);
+    // lightning in the columns around you, and its thunder arriving late
+    this.strikeT -= dt;
+    if (this.strikeT <= 0) {
+      this.strikeT = 2 + Math.random() * 5;
+      const p = this.gas.hideout(P.pos, P.pos, 1200, 7000, 14);
+      if (this.gas.density(p) > 0.3) this.strike(p, false);
+    }
+    // what your sensors can't see: anything sitting in dust, unless it's close
+    this._veilT = (this._veilT || 0) - dt;
+    if (this._veilT <= 0) {
+      this._veilT = 0.25;
+      const blind = this.dust > 0.22;
+      for (const e of this.enemies) { const dd = e.pos.distanceTo(P.pos); e.veiled = dd > 650 && (blind || this.gas.density(e.pos) > 0.2); }
+      for (const f of this.flocks) { const dd = f.center.distanceTo(P.pos); f.veiled = dd > 700 && (blind || this.gas.density(f.center) > 0.2); }
+    }
+  }
+  strike(p, onYou) {
+    const u = this.volPass.volMat.uniforms;
+    u.uLightP.value.copy(p); u.uLightI.value = onYou ? 4 : 1.2 + Math.random() * 2.3;
+    if (onYou) {
+      this.hurt(16, null);
+      this.sfx.play('rail_fire2', { vol: 0.8, rate: 0.55 }); this.sfx.play('shield_hit', { vol: 0.7, rate: 0.7 });
+      this.shake = Math.max(this.shake, 0.8); this.grade.uniforms.uFlash.value = Math.max(this.grade.uniforms.uFlash.value, 0.12);
+      for (let i = 0; i < 6; i++) this.fx.flashes.add(p.clone().add(new THREE.Vector3().randomDirection().multiplyScalar(8)), { size: 6, grow: 2, life: 0.2, color: new THREE.Color(2, 3, 6) });
+    } else {
+      const d = p.distanceTo(this.player.pos);
+      setTimeout(() => this.sfx.play('boom3', { vol: Math.min(0.55, 1400 / d), rate: 0.4 + Math.random() * 0.15, lp: 700, pan: this.pan(p) }), Math.min(5000, d / 1.6));
+    }
   }
   get sunDir() { return this.sector === 2 ? STAR_DIR : SUN_DIR; }
   // the jump: cruise spools to full, the sky whites out, and you come out somewhere else
@@ -359,7 +416,7 @@ class Game {
     if (!fromCk) {
       this.sfx.play('humdown', { vol: 0.7, rate: 0.7 }); this.sfx.play('boom2', { vol: 0.4, rate: 0.4 });
       this.shake = Math.max(this.shake, 0.8);
-      setTimeout(() => this.banner('THE DYING STAR', 'NGC 3132', 5), 1200);
+      setTimeout(() => this.banner('THE VEIL', 'hide in the dust · not for long', 6), 1200);
       this.ck = { sector: 2, score: this.score, kills: this.kills, runT: this.runT, picks: this.picks.slice() };
     }
   }
@@ -426,14 +483,14 @@ class Game {
     if (k === 1) this.audio.setMood('nebula_fight', 3);
     const flocks = [1, 2, 2][k - 1], size = [42, 32, 40][k - 1], fighters = [2, 2, 3][k - 1];
     this.fireScale = 0.85;
-    this.banner('WAVE ' + k, flocks > 1 ? flocks + ' swarms rising' : 'The swarm is rising');
+    this.banner('WAVE ' + k, flocks > 1 ? flocks + ' swarms in the dust' : 'Something in the dust');
     for (let fi = 0; fi < flocks; fi++) {
-      const dir = P.forward.clone().applyAxisAngle(V(0, 1, 0), (fi - (flocks - 1) / 2) * 1.3 + (Math.random() - 0.5) * 0.5).normalize();
-      const c = P.pos.clone().addScaledVector(dir, 2400 + Math.random() * 1200);
+      // they wait in the dust: each swarm wakes inside a column
+      const c = this.gas.hideout(P.pos, P.pos, 1700, 3200, 60);
       this.flocks.push(new Flock(this.scene, size, c, { hue: [0.05, 0.96, 0.08][fi % 3], speed: 225 + 5 * k, aggression: 0.8 + 0.08 * k }));
     }
     this.sfx.play('insectoid', { vol: 0.55, rate: 0.75 }); setTimeout(() => this.sfx.play('roar', { vol: 0.35, rate: 0.7, lp: 1800 }), 700);
-    const c = P.pos.clone().addScaledVector(P.forward.clone().applyAxisAngle(V(0, 1, 0), (Math.random() - 0.5) * 2), 2800);
+    const c = this.gas.hideout(P.pos, P.pos, 2200, 3400, 60);
     for (let i = 0; i < fighters; i++) this.spawnQ.push({ t: 1 + i * 0.4, type: 'fighter', pos: c.clone().add(new THREE.Vector3().randomDirection().multiplyScalar(80)) });
   }
   // the mother of the swarm: wakes far out, ahead, and comes to you
@@ -467,6 +524,7 @@ class Game {
 
   // ---------------------------------------------------------------- combat
   playerFire() {
+    if (this.sector === 2) this.revealT = Math.max(this.revealT || 0, 1.2); // muzzle flashes give you away in the dust
     const P = this.player, g = P.def.gun;
     const m = P.muzzle(tv2);
     // aim assist: if the lead point sits close to the nose, the guns converge on it
@@ -480,7 +538,8 @@ class Game {
     this.shake = Math.max(this.shake, 0.05);
   }
   enemyFire(e) {
-    const g = e.def.gun, P = this.player;
+    // in the dust they fire blind, at where they last saw you
+    const g = e.def.gun, P = this.hidden && e.pos.distanceTo(this.player.pos) > 260 ? this.ghost : this.player;
     const m = e.obj.position.clone().addScaledVector(e.forward, e.def.len * 0.5);
     const t = m.distanceTo(P.pos) / g.speed;
     const aim = P.pos.clone().addScaledVector(tv.copy(P.vel).sub(e.vel), t * (0.6 + Math.random() * 0.5)).sub(m).normalize();
@@ -617,7 +676,7 @@ class Game {
     this.railCool = Math.max(0, this.railCool - dt);
     if (this.railHeld && this.railCool <= 0) {
       if (this.railK === 0) { this.railSnd = this.sfx.play('rail_charge', { vol: 0.5, jitter: 0 }); if (this.warp) this.setWarp(false); }
-      this.railK += dt;
+      this.railK += dt * (this.sector === 2 && this.dust > 0.22 ? 1.6 : 1); // the dust's charge feeds the coil
       const m = P.obj.localToWorld(tv2.set(0, -1.2, -13));
       this.fx.flashes.add(m, { size: 1 + 5 * Math.min(1, this.railK / R.charge), grow: 0, life: 0.05, color: R.color.clone().multiplyScalar(0.4) });
     } else if (this.railK > 0) {
@@ -626,6 +685,7 @@ class Game {
     }
   }
   railFire() {
+    if (this.sector === 2) this.revealT = 2.2;
     const P = this.player, R = P.def.rail;
     const from = P.obj.localToWorld(new THREE.Vector3(0, -1.2, -13));
     let dir = P.aimDir(new THREE.Vector3());
@@ -709,7 +769,7 @@ class Game {
       }
       // out of the arena: the hull can't take the ring's radiation for long
       if (this.sector === 2) {
-        // the shell has no planet; the bubble around the knots is the arena
+        // no planet here: a bubble 16 km across, walled by the dust columns, is the arena
         const off = P.pos.length();
         this.outside = off > 16000;
         if (this.outside) P.vel.addScaledVector(tv.copy(P.pos).normalize(), -Math.min(400, (off - 16000) * 0.2 + 60) * dt);
@@ -720,6 +780,7 @@ class Game {
         if (this.outside) P.vel.addScaledVector(tv.normalize(), -Math.min(400, (off - 36000) * 0.2 + 60) * dt);
         if (tv.copy(P.pos).add(ARENA).length() < PLANET_R * 1.01) this.hurt(999, null);
       }
+      if (this.sector === 2) this.dustStep(dt);
       // the jump: spool, white out, arrive
       if (this.jumpT > 0) {
         this.warp = true; this.jumpT -= dt;
@@ -753,15 +814,16 @@ class Game {
       }
     }
     // ---- enemies
-    const w = { player: P, enemies: this.enemies, rocks: this.rocks, time: this.time, fireScale: this.fireScale, enemyFire: e => this.enemyFire(e) };
+    const w = { player: this.hidden ? this.ghost : P, enemies: this.enemies, rocks: this.rocks, time: this.time, fireScale: this.fireScale, enemyFire: e => this.enemyFire(e) };
     for (const e of this.enemies) {
       if (e.dead) continue;
       if (this.state === 'play') e.update(dt, w);
       if (this.rocks.near(e.pos, e.def.radius * 0.5)) { e.hp = 0; this.kill(e); }
     }
     // ---- the swarm
+    const G = this;
     const fw = this._fw || (this._fw = {
-      player: P,
+      get player() { return G.hidden ? G.ghost : G.player; },
       // only one spear in the air at a time, with a breather between them
       canStream: () => this.spearGap <= 0 && !this.flocks.some(f => f.stream),
       onWindup: f => { this.sfx.play('insectoid', { vol: 0.55, rate: 1.25, pan: this.pan(f.stream.gather) }); this.sfx.play('ui_lock', { vol: 0.25, rate: 0.7 }); },
@@ -810,7 +872,7 @@ class Game {
       this._tgtT = 0.15;
       const ad = P.aimDir(tv2); let best = null, bs = -1;
       for (const e of this.enemies) {
-        if (e.dead) continue;
+        if (e.dead || (this.sector === 2 && e.veiled)) continue;
         const to = tv.copy(e.pos).sub(P.pos), d = to.length(); if (d > 6000) continue;
         const s = to.divideScalar(d).dot(ad) - d / 24000;
         if (s > bs) { bs = s; best = e; }
@@ -819,7 +881,7 @@ class Game {
       const mp = this._mp || (this._mp = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), def: { radius: 3, hp: 10 }, hp: 10, dead: false, mote: null });
       let mb = null, ms = bs + 0.004;
       for (const f of this.flocks) {
-        if (f.dead || f.center.distanceTo(P.pos) - f.radius > 2500) continue;
+        if (f.dead || (this.sector === 2 && f.veiled) || f.center.distanceTo(P.pos) - f.radius > 2500) continue;
         for (let i = 0; i < f.n; i++) {
           if (!f.alive[i]) continue;
           f.posOf(i, tv).sub(P.pos); const d = tv.length(); if (d > 2500 || d < 20) continue;
@@ -894,6 +956,10 @@ class Game {
     // ---- world around the arena
     this.world.update(dt, ARENA, IDQ, cam);
     if (this.sector === 2) this.nebula.update(dt);
+    this._fxT = (this._fxT || 0) - dt;
+    if (this._fxT <= 0) { this._fxT = 0.5; tagFx(this.scene, [this.world.sky, this.world.root]); }
+    const vu = this.volPass.volMat.uniforms; vu.uTime.value = this.time;
+    vu.uLightI.value *= Math.pow(0.0005, dt);
     const sunDir = this.sunDir;
     this.world.sun.position.copy(P.pos).addScaledVector(sunDir, 80); this.world.sun.target.position.copy(P.pos);
     this.world.sun.target.updateMatrixWorld();
@@ -948,6 +1014,12 @@ class Game {
     const avg = a.sum / a.n; this._ad = null;
     const cap = this.resCap, cur = this.renderer.getPixelRatio(), now = performance.now();
     let next = cur;
+    // in the dust, the gas gives up resolution first: it's soft anyway
+    if (this.gas.on) {
+      const vp = this.volPass, base = this.quality === 'high' ? 0.5 : this.quality === 'med' ? 0.4 : 0.3;
+      if (avg > 0.022 && vp.scale > 0.26) { vp.scale = Math.max(0.25, vp.scale - 0.07); return; }
+      if (avg < 0.015 && vp.scale < base) vp.scale = Math.min(base, vp.scale + 0.03);
+    }
     if (avg > 0.022) { this._badN = (this._badN || 0) + 1; if ((this._badN >= 2 || avg > 0.045) && now - (this._lastPR || 0) > 4000) { next = Math.max(0.5, cur - (avg > 0.04 ? 0.25 : 0.1)); this._badN = 0; } }
     else if (avg < 0.0165 && cur < cap) { this._goodN = (this._goodN || 0) + 1; if (this._goodN >= 3 && now > (this._noRaise || 0)) { next = Math.min(cap, cur + 0.1); this._goodN = 0; } }
     else { this._goodN = 0; this._badN = 0; }

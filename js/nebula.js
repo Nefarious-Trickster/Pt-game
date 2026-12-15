@@ -1,35 +1,10 @@
-// The second sector: the shell of a dying star. The backdrop is the James Webb Space Telescope's NIRCam image
-// of the Southern Ring Nebula, NGC 3132 (NASA, ESA, CSA, STScI). Around the arena: a faint glowing fog
-// over the whole sky, drifting gas clouds for depth, and dark knots of gas and dust (the shell breaking up).
+// The second sector: a dust complex near a dying star. The sky's centrepiece is the James Webb Space Telescope's
+// NIRCam image of the Southern Ring Nebula, NGC 3132 (NASA, ESA, CSA, STScI): its white dwarf lights everything.
+// Around the arena, a faint glowing fog over the whole sky; the dust columns themselves are volumetric (volume.js).
 import * as THREE from 'three';
 
 export const STAR_DIR = new THREE.Vector3(-0.28, 0.2, -1).normalize(); // toward the white dwarf at the nebula's heart
 
-let wispTex = null;
-// soft fbm cloud on a canvas: value noise, five octaves, faded at the edge
-function wispTexture() {
-  if (wispTex) return wispTex;
-  const N = 256, c = document.createElement('canvas'); c.width = c.height = N;
-  const x = c.getContext('2d'), img = x.createImageData(N, N);
-  const G = 32, grid = new Float32Array((G + 1) * (G + 1) * 5);
-  for (let i = 0; i < grid.length; i++) grid[i] = Math.random();
-  const noise = (u, v, o) => {
-    const s = 4 << o, gx = u * s, gy = v * s, x0 = Math.floor(gx), y0 = Math.floor(gy), fx = gx - x0, fy = gy - y0;
-    const at = (i, j) => grid[(((j % G) * (G + 1) + (i % G)) + o * 997) % grid.length];
-    const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
-    return (at(x0, y0) * (1 - sx) + at(x0 + 1, y0) * sx) * (1 - sy) + (at(x0, y0 + 1) * (1 - sx) + at(x0 + 1, y0 + 1) * sx) * sy;
-  };
-  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-    const u = i / N, v = j / N;
-    let f = 0, a = 0.5; for (let o = 0; o < 5; o++) { f += noise(u, v, o) * a; a *= 0.5; }
-    const r = Math.hypot(u - 0.5, v - 0.5) * 2, fall = Math.max(0, 1 - r * r) ** 1.6;
-    const k = Math.max(0, f - 0.32) * 1.9 * fall;
-    const p = (j * N + i) * 4; img.data[p] = img.data[p + 1] = img.data[p + 2] = 255; img.data[p + 3] = Math.min(255, k * 255);
-  }
-  x.putImageData(img, 0, 0);
-  wispTex = new THREE.CanvasTexture(c); wispTex.colorSpace = THREE.SRGBColorSpace;
-  return wispTex;
-}
 let dotTex = null;
 function dotTexture() {
   if (dotTex) return dotTex;
@@ -41,8 +16,8 @@ function dotTexture() {
 }
 
 export class Nebula {
-  // sky: the group that follows the camera (world.sky); rockSrc: the ring's rock meshes, to borrow their scans
-  constructor(scene, sky, rockSrc) {
+  // sky: the group that follows the camera (world.sky)
+  constructor(scene, sky) {
     this.scene = scene;
     this.skyGrp = new THREE.Group(); this.skyGrp.visible = false; sky.add(this.skyGrp);
     this.grp = new THREE.Group(); this.grp.visible = false; scene.add(this.grp);
@@ -106,55 +81,9 @@ export class Nebula {
     fog.renderOrder = -999.5; fog.frustumCulled = false;
     this.skyGrp.add(fog);
 
-    // ---- gas clouds a few kilometres out: they slide past as you fly, so the space has depth
-    const cols = [new THREE.Color(1.0, 0.45, 0.16), new THREE.Color(0.95, 0.3, 0.32), new THREE.Color(0.2, 0.55, 0.85), new THREE.Color(1.0, 0.62, 0.3)];
-    this.wisps = [];
-    for (let i = 0; i < 26; i++) {
-      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: wispTexture(), color: cols[i % cols.length].clone().multiplyScalar(0.55 + Math.random() * 0.6), transparent: true, opacity: 0.05 + Math.random() * 0.09, blending: THREE.AdditiveBlending, depthWrite: false }));
-      const p = new THREE.Vector3().randomDirection(); p.y *= 0.45;
-      s.position.copy(p.normalize().multiplyScalar(5000 + Math.random() * 20000));
-      const sc = 4000 + Math.random() * 9000; s.scale.set(sc, sc * (0.5 + Math.random() * 0.6), 1);
-      s.material.rotation = Math.random() * Math.PI * 2;
-      this.grp.add(s); this.wisps.push(s);
-    }
-
-    // ---- knots: dark clumps of gas and dust, the shell breaking apart (they reuse the ring's rock scans)
-    this.rockList = []; this.knots = [];
-    const all = [];
-    for (let tries = 0; all.length < 360 && tries < 6000; tries++) {
-      const p = new THREE.Vector3().randomDirection().multiplyScalar(900 + Math.pow(Math.random(), 0.6) * 9000); p.y *= 0.5;
-      const big = Math.random() < 0.06;
-      const sc = big ? 60 + Math.random() * 90 : 6 + Math.pow(Math.random(), 2.5) * 40;
-      const r = sc * 1.2;
-      if (all.some(o => o.p.distanceTo(p) < o.r + r + 20)) continue;
-      all.push({ p, r, s: new THREE.Vector3(sc, sc * (0.7 + Math.random() * 0.4), sc * (0.9 + Math.random() * 0.4)), q: new THREE.Quaternion().setFromEuler(new THREE.Euler(Math.random() * 6, Math.random() * 6, Math.random() * 6)) });
-    }
-    this.rockList = all.map(o => ({ p: o.p, r: o.r }));
-    this._all = all; this._rockSrc = rockSrc;
+    // the near gas is volumetric now (volume.js): no knots to collide with
+    this.rockList = [];
   }
-  // the ring's rock meshes have swapped to their scans by the time we jump: borrow them then
-  _buildKnots() {
-    if (this.knots.length) return;
-    const all = this._all;
-    this._rockSrc.forEach((src, v) => {
-      const mine = all.filter((_, i) => i % 3 === v);
-      const m = src.material.clone();
-      m.color = new THREE.Color(0.34, 0.3, 0.33); m.roughness = 1;
-      m.emissive = new THREE.Color(0.05, 0.018, 0.01);
-      const im = new THREE.InstancedMesh(src.geometry, m, mine.length);
-      const mt = new THREE.Matrix4();
-      mine.forEach((o, i) => { mt.compose(o.p, o.q, o.s); im.setMatrixAt(i, mt); });
-      im.frustumCulled = false;
-      this.grp.add(im); this.knots.push(im);
-    });
-  }
-  show(on) {
-    if (on) this._buildKnots();
-    this.skyGrp.visible = on; this.grp.visible = on;
-  }
-  update(dt) {
-    this.time += dt;
-    // the clouds turn, very slowly
-    for (let i = 0; i < this.wisps.length; i++) this.wisps[i].material.rotation += dt * 0.004 * (i % 2 ? 1 : -1);
-  }
+  show(on) { this.skyGrp.visible = on; this.grp.visible = on; }
+  update(dt) { this.time += dt; }
 }
