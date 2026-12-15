@@ -95,6 +95,7 @@ export class Pilot {
     // shield regenerates after a quiet spell
     this.sinceHit += dt;
     if (this.sinceHit > d.shieldDelay) this.shield = Math.min(d.shield, this.shield + d.shieldRegen * dt);
+    if (d.hullRegen && this.shield >= d.shield) this.hull = Math.min(d.hull, this.hull + d.hullRegen * dt);
     // guns
     this.heat = Math.max(0, this.heat - d.gun.cool * dt * (this.overheat > 0 ? 1.4 : 1));
     if (this.overheat > 0) { this.overheat -= dt; if (this.overheat <= 0) this.heat = Math.min(this.heat, 0.6); }

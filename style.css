@@ -66,3 +66,23 @@ body.playing{cursor:crosshair}
 #w-stay{margin-left:14px;border-color:rgba(255,255,255,.2);color:rgba(255,255,255,.75)}
 #d-boss{display:none;margin-right:14px}
 #dead.boss #d-boss{display:inline-block}
+/* refit: three cards between waves */
+#pick{position:fixed;inset:0;z-index:72;display:flex;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,rgba(4,10,16,.55),rgba(0,0,0,.78));opacity:0;pointer-events:none;transition:opacity .45s}
+#pick.on{opacity:1;pointer-events:auto}
+.pk-inner{text-align:center}
+.pk-head{font-family:var(--serif);font-weight:300;font-size:min(6vw,46px);letter-spacing:.5em;padding-left:.5em;color:#eef3f2;margin-bottom:34px}
+#pick-cards{display:flex;gap:22px;justify-content:center;flex-wrap:wrap}
+.card{position:relative;width:min(27vw,250px);min-height:200px;padding:28px 22px 24px;text-align:left;background:linear-gradient(180deg,rgba(18,28,34,.72),rgba(6,10,14,.82));border:1px solid rgba(255,255,255,.13);color:var(--ink);transform:translateY(14px);opacity:0;transition:transform .5s cubic-bezier(.2,.7,.2,1),opacity .5s,border-color .2s,box-shadow .2s}
+#pick.on .card{transform:none;opacity:1}
+#pick.on .card:nth-child(2){transition-delay:.07s}
+#pick.on .card:nth-child(3){transition-delay:.14s}
+.card:hover{border-color:var(--acc);box-shadow:0 0 34px -8px var(--acc),inset 0 0 0 1px var(--acc)}
+.card::before{content:'';position:absolute;left:0;top:0;right:0;height:2px;background:var(--acc);opacity:.8}
+.k-rail{--acc:#8fb8ff}.k-gun{--acc:#ffb35c}.k-def{--acc:#7fe3d8}.k-fly{--acc:#e8e4f4}
+.c-key{position:absolute;right:16px;top:14px;font-size:11px;color:var(--dim)}
+.c-kind{font-size:9.5px;letter-spacing:.32em;color:var(--acc)}
+.c-name{font-family:var(--serif);font-size:30px;font-weight:400;margin:14px 0 12px;color:#f4f1ea;line-height:1.05}
+.c-name span{font-size:18px;color:var(--acc);margin-left:4px}
+.c-text{font-size:12px;line-height:1.6;color:#b8c8cc}
+.pk-hint{margin-top:26px;font-size:10px;letter-spacing:.24em;color:var(--dim)}
+.p-refits{margin-top:18px;font-size:11px;color:var(--teal);letter-spacing:.08em;max-width:min(80vw,640px);margin-left:auto;margin-right:auto}

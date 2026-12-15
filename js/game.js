@@ -16,6 +16,7 @@ import { Hud } from './hud.js';
 import { Sfx } from './sfx.js';
 import { Flock, loadMote } from './swarm.js';
 import { Leviathan, loadLeviathan, BOSS_SCALE } from './boss.js';
+import { buildDef, offer, ROMAN, UPGRADES } from './upgrades.js';
 
 const $ = s => document.querySelector(s);
 const params = new URLSearchParams(location.search);
@@ -136,7 +137,7 @@ class Game {
       const on = document.pointerLockElement === dom;
       document.body.classList.toggle('locked', on);
       if (on) this.hadLock = true;
-      else if (this.hadLock && this.state === 'play' && !this.paused && !$('#won').classList.contains('on')) this.pause(true);
+      else if (this.hadLock && this.state === 'play' && !this.paused && !this.picking && !$('#won').classList.contains('on')) this.pause(true);
     });
     addEventListener('keydown', e => {
       this.keys[e.code] = true;
@@ -145,6 +146,7 @@ class Game {
       if ((e.code === 'KeyR' || e.code === 'Enter') && this.state === 'dead' && this.deadT > 1.5) this.restart(false, !!(this.ck && this.boss));
       if (e.code === 'KeyC' && this.state === 'play' && !this.paused && !e.repeat) this.setWarp(!this.warp);
       if (e.code === 'KeyX' && this.state === 'play') this.railHeld = true;
+      if (this.picking && /^Digit[123]$/.test(e.code)) this.choose(+e.code.slice(5) - 1);
     });
     addEventListener('keyup', e => { this.keys[e.code] = false; if (e.code === 'KeyX') this.railHeld = false; });
     addEventListener('blur', () => { this.keys = {}; this.firing = false; this.railHeld = false; });
@@ -188,10 +190,14 @@ class Game {
     if (this.boss) { this.boss.dispose(); this.boss = null; }
     this.won = false; this.wonShown = false; $('#won').classList.remove('on');
     this.enemies = []; this.flocks = []; this.bolts.clear(); this.fx.parts.clear(); this.fx.flashes.clear();
+    if (!(atBoss && this.ck)) this.picks = [];
+    else this.picks = this.ck.picks.slice();
+    this.player.def = buildDef(SHIPS.interceptor, this.picks); this.refits();
+    this.picking = false; $('#pick').classList.remove('on');
     const sp = this.spawnPoint();
     this.player.reset(sp, new THREE.Quaternion().setFromRotationMatrix(tm.lookAt(sp, V(0, 0, 0), V(0, 1, 0))));
     this.camQ.copy(this.player.aim);
-    this.wave = 0; this.clearedWave = 0; this.spawnQ = []; this.spearGap = 3; this.score = 0; this.kills = 0; this.waveT = first ? 3.5 : 2.5; this.target = null; this.lead = null;
+    this.wave = 0; this.clearedWave = 0; this.pickedWave = 0; this.spawnQ = []; this.spearGap = 3; this.score = 0; this.kills = 0; this.waveT = first ? 3.5 : 2.5; this.target = null; this.lead = null;
     this.state = 'play'; this.playing = true; this.deadT = 0; this.runT = 0;
     $('#dead').classList.remove('on');
     $('#score').textContent = '0';
@@ -200,7 +206,7 @@ class Game {
     this.lock();
     if (atBoss && this.ck) {
       // the checkpoint: straight back to the leviathan, with the score you brought to it
-      this.wave = 3; this.clearedWave = 3; this.waveT = 2; this.score = this.ck.score; this.kills = this.ck.kills; this.runT = this.ck.runT;
+      this.wave = 3; this.clearedWave = 3; this.pickedWave = 3; this.waveT = 2; this.score = this.ck.score; this.kills = this.ck.kills; this.runT = this.ck.runT;
       $('#score').textContent = this.score;
       return;
     }
@@ -306,12 +312,54 @@ class Game {
       $('#won').classList.add('on'); this.wonShown = true; this.firing = false; document.exitPointerLock && document.exitPointerLock();
     }, 5000);
   }
+  // refit: one of three, between waves; time stands still while you choose
+  showPick() {
+    this.offerList = offer(this.picks);
+    if (!this.offerList.length) return;
+    const box = $('#pick-cards'); box.innerHTML = '';
+    this.offerList.forEach((u, i) => {
+      const c = document.createElement('button'); c.className = 'card k-' + u.kind;
+      c.innerHTML = `<div class="c-key">${i + 1}</div><div class="c-kind">${{ rail: 'RAILGUN', gun: 'CANNON', def: 'HULL & SHIELD', fly: 'FLIGHT' }[u.kind]}</div><div class="c-name">${u.name}${u.max > 1 ? ' <span>' + ROMAN[u.level] + '</span>' : ''}</div><div class="c-text">${u.text}</div>`;
+      c.addEventListener('click', () => this.choose(i));
+      box.appendChild(c);
+    });
+    this.picking = true; this.firing = false; this.railHeld = false; this.keys = {};
+    $('#banner').classList.remove('on');
+    $('#pick').classList.add('on');
+    document.exitPointerLock && document.exitPointerLock();
+    this.sfx.play('ui_lock', { vol: 0.3, rate: 0.8 }); this.sfx.play('humdown', { vol: 0.25, rate: 1.3 });
+  }
+  choose(i) {
+    const u = this.offerList && this.offerList[i]; if (!this.picking || !u) return;
+    const P = this.player, old = P.def;
+    this.picks.push(u.id);
+    P.def = buildDef(SHIPS.interceptor, this.picks);
+    P.hull = Math.min(P.def.hull, P.hull + Math.max(0, P.def.hull - old.hull)); P.shield = P.def.shield;
+    this.picking = false; $('#pick').classList.remove('on'); this.waveT = Math.max(this.waveT, 2.5);
+    this.sfx.play('techrise', { vol: 0.45, rate: 1.1 }); this.sfx.play('rail_charge', { vol: 0.2, rate: 1.6 });
+    this.banner('', u.name + (u.max > 1 ? ' ' + ROMAN[u.level] : ''), 1.6);
+    this.hadLock = false; this.lock();
+    this.refits();
+  }
+  refits() {
+    const c = {}; for (const id of this.picks) c[id] = (c[id] || 0) + 1;
+    $('#p-refits').textContent = Object.keys(c).length ? 'Refits: ' + Object.entries(c).map(([id, n]) => UPGRADES.find(u => u.id === id).name + (n > 1 ? ' ' + ROMAN[n] : '')).join(' · ') : '';
+  }
+  // arc slug: the rail's impact bursts through the swarm around it
+  arcBurst(p) {
+    const r = this.player.def.rail.arc; if (!r) return;
+    let n = 0;
+    for (const f of this.flocks) for (let i = 0; i < f.n; i++) if (f.alive[i] && f.posOf(i, tv3).distanceToSquared(p) < r * r) { this.killMote(f, i, n++ > 2); }
+    this.fx.flashes.add(p, { size: r * 0.5, grow: 3, life: 0.35, color: new THREE.Color(0.8, 1.8, 4), ring: true });
+    this.fx.flashes.add(p, { size: r * 0.4, grow: 0.5, life: 0.25, color: new THREE.Color(1.2, 2.2, 4.5) });
+    if (n) this.sfx.play('boom2', { vol: 0.45, rate: 1.5 });
+  }
   // the mother of the swarm: wakes far out, ahead, and comes to you
   spawnBoss() {
     const P = this.player;
     const dir = P.forward.clone().setY(0).normalize().applyAxisAngle(V(0, 1, 0), (Math.random() - 0.5) * 0.8);
     const pos = P.pos.clone().addScaledVector(dir, 4200).add(V(0, 500, 0));
-    this.ck = { score: this.score, kills: this.kills, runT: this.runT };
+    this.ck = { score: this.score, kills: this.kills, runT: this.runT, picks: this.picks.slice() };
     this.boss = new Leviathan(this.scene, this.levParts, pos, this.world.hwEnv);
     this.setWarp(false);
     this.audio.setMood('boss', 3);
@@ -519,7 +567,9 @@ class Game {
     this.railCool = R.cool;
     // the slug goes straight through the swarm
     let pierced = 0;
-    for (const f of this.flocks) for (const i of f.lineHits(from, dir, ht, 4.5)) { this.killMote(f, i, pierced++ > 2); }
+    let firstMote = null;
+    for (const f of this.flocks) for (const i of f.lineHits(from, dir, ht, 4.5)) { if (!firstMote) firstMote = f.posOf(i, new THREE.Vector3()); this.killMote(f, i, pierced++ > 2); }
+    if (R.arc) { if (hit || bh) this.arcBurst(to); else if (firstMote) this.arcBurst(firstMote); }
     if (pierced) { this.hud.hit(true); this.sfx.play('boom2', { vol: 0.5, rate: 1.3 }); }
     if (hit) {
       hit.hp -= R.dmg; hit.hitT = 0.2;
@@ -535,7 +585,7 @@ class Game {
     const raw = this.clock.getDelta();
     // near misses slow time for a moment
     this.slowmo = Math.max(0, (this.slowmo || 0) - raw);
-    const dt = this.paused ? 0 : Math.min(0.05, raw) * (this.slowmo > 0 ? 0.35 + 0.65 * (1 - this.slowmo / 0.45) : 1);
+    const dt = this.paused || this.picking ? 0 : Math.min(0.05, raw) * (this.slowmo > 0 ? 0.35 + 0.65 * (1 - this.slowmo / 0.45) : 1);
     this.time += dt;
     if (this.player) this.step(dt);
     this.grade.uniforms.uTime.value = this.time;
@@ -600,6 +650,7 @@ class Game {
           this.sfx.play('techrise', { vol: 0.4, rate: 0.7 });
         }
         this.waveT -= dt;
+        if (this.wave > 0 && this.wave < 4 && this.pickedWave !== this.wave && this.waveT < 3) { this.pickedWave = this.wave; this.showPick(); }
         if (this.waveT <= 0) { this.nextWave(); this.waveT = 4; }
       }
     }
@@ -620,6 +671,7 @@ class Game {
       onNearMiss: (f, d) => {
         this.sfx.play('pass1', { vol: 0.7, rate: 1.15 }); this.sfx.play('pass3', { vol: 0.4, rate: 0.8 });
         this.shake = Math.max(this.shake, 0.45); this.slowmo = 0.45;
+        if (P.def.nerve) { P.shield = Math.min(P.def.shield, P.shield + P.def.nerve); P.boostE = 1; P.boostLock = 0; }
         this.score += 5 * Math.max(1, this.wave); $('#score').textContent = this.score;
         this.banner('', 'NEAR MISS  +' + 5 * Math.max(1, this.wave), 1.1);
       },

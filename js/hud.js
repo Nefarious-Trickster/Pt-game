@@ -21,7 +21,7 @@ export class Hud {
   draw(dt, g) {
     const x = this.x, W = this.w, H = this.h, cam = g.camera, P = g.player;
     x.clearRect(0, 0, W, H);
-    if (!g.playing || P.dead || g.wonShown) return;
+    if (!g.playing || P.dead || g.wonShown || g.picking) return;
     x.lineCap = 'round';
     // enemies: brackets on screen, arrows at the edge when off it
     const cx = W / 2, cy = H / 2, R = Math.min(W, H) * 0.42;
