@@ -205,9 +205,9 @@ const VERT = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(positi
 
 // replaces RenderPass: scene (layer 0) -> gas -> effects (FX layer)
 export class SceneVolumePass extends Pass {
-  constructor(scene, camera, gas) {
+  constructor(scene, camera, gas, bh) {
     super();
-    this.scene = scene; this.camera = camera; this.gas = gas; this.needsSwap = false;
+    this.scene = scene; this.camera = camera; this.gas = gas; this.bh = bh; this.needsSwap = false;
     this.scale = 0.5;
     this.low = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthBuffer: false });
     // a cheap depth-only pass of the solid scene at the gas's resolution: where each ray has to stop
@@ -242,6 +242,8 @@ export class SceneVolumePass extends Pass {
     const ac = renderer.autoClear; renderer.autoClear = false;
     renderer.setRenderTarget(this.renderToScreen ? null : readBuffer);
     renderer.clear();
+    // the black hole draws the whole background, with depth, before anything else
+    if (this.bh && this.bh.on) this.bh.render(renderer, cam, this.renderToScreen ? null : readBuffer, this.w, this.h);
     cam.layers.set(0);
     renderer.render(scene, cam);
     if (this.gas.on) {

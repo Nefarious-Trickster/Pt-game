@@ -26,7 +26,7 @@ export class Hud {
     // enemies: brackets on screen, arrows at the edge when off it
     const cx = W / 2, cy = H / 2, R = Math.min(W, H) * 0.42;
     for (const e of g.enemies) {
-      if (e.dead || (g.sector === 2 && e.veiled)) continue;
+      if (e.dead || e.latched) continue;
       const s = this.proj(e.pos, cam), dist = e.pos.distanceTo(P.pos);
       const on = !s.behind && s.x > 0 && s.x < W && s.y > 0 && s.y < H;
       const col = e === g.target ? WARM : 'rgba(255,120,95,0.85)';
@@ -48,7 +48,7 @@ export class Hud {
     }
     // swarms: a loose ring around each murmuration, an arrow when it's off screen
     for (const f of g.flocks || []) {
-      if (f.dead || (g.sector === 2 && f.veiled)) continue;
+      if (f.dead) continue;
       const s = this.proj(f.center, cam), dist = f.center.distanceTo(P.pos);
       const on = !s.behind && s.x > 0 && s.x < W && s.y > 0 && s.y < H;
       if (on) {
@@ -158,21 +158,21 @@ export class Hud {
     bar(by, P.shield / P.def.shield, '#7fd6ff', 'SHIELD');
     bar(by + 11, P.hull / P.def.hull, P.hull < P.def.hull * 0.3 ? RED : '#f2efe6', 'HULL');
     bar(by + 22, P.boostE, P.boostLock > 0 ? RED : WARM, 'BOOST');
-    // the dust: you're hidden, your sensors are blind, and the static is building
-    const inDust = g.sector === 2 && g.dust > 0.22;
-    if (g.sector === 2 && (inDust || g.charge > 0.02)) {
-      const k = Math.min(1, g.charge), fl = k > 0.75 ? 0.6 + 0.4 * Math.sin(g.time * 30) : 1;
-      bar(by - 22, k, `rgba(150,190,255,${0.85 * fl})`, 'STATIC');
-      if (inDust) {
-        x.fillStyle = g.hidden ? `rgba(170,200,255,${0.75 * fl})` : 'rgba(255,170,120,0.85)'; x.font = '500 10.5px "IBM Plex Mono", monospace'; x.textAlign = 'center';
-        x.fillText(k > 0.75 ? 'DISCHARGE IMMINENT · GET CLEAR' : g.hidden ? 'IN THE DUST · UNSEEN · SENSORS BLIND' : 'FIRING · THEY SEE YOU', cx, by - 32);
-      }
+    // the well: how far down you are, how hard it pulls, and the disk's heat on the hull
+    if (g.sector === 2) {
+      const rs = g.player.pos.length() / g.bhRs, fl = 0.6 + 0.4 * Math.sin(g.time * 14);
+      if (g.heat > 0.02) bar(by - 22, Math.min(1, g.heat), `rgba(255,150,80,${0.9 * fl})`, 'HEAT');
+      x.font = '500 10.5px "IBM Plex Mono", monospace'; x.textAlign = 'center';
+      const deep = rs < 3.2, ty = by - (g.heat > 0.02 ? 32 : 14);
+      if (g.latched > 0) { x.fillStyle = `rgba(255,170,90,${fl})`; x.fillText(g.latched + ' ON THE HULL · ROLL HARD TO SHAKE THEM (Q / E)', cx, ty - 14); }
+      x.fillStyle = deep ? `rgba(255,90,70,${fl})` : g.heat > 0.02 ? 'rgba(255,170,110,0.9)' : DIM;
+      x.fillText(deep ? 'TOO DEEP · CLIMB OUT' : g.heat > 0.02 ? 'IN THE DISK · GET OUT OF THE PLANE' : 'HORIZON ' + ((rs - 1) * g.bhRs / 1000).toFixed(1) + ' km  ·  PULL ' + (g.pull / 9.81).toFixed(1) + ' g', cx, ty);
     }
     if (g.railCool > 0) bar(by - 11, 1 - g.railCool / P.def.rail.cool, 'rgba(150,200,255,0.5)', 'RAIL');
     // speed
     x.fillStyle = DIM; x.textAlign = 'left'; x.font = '500 11px "IBM Plex Mono", monospace';
     const sp = P.vel.length();
-    x.fillText((sp > 999 ? (sp / 1000).toFixed(1) + ' km/s' : Math.round(sp) + ' m/s') + (P.warpK > 0.05 ? '  CRUISE' : P.drifting ? '  DRIFT' : ''), bx + bw + 12, by + 10);
+    x.fillText((sp > 999 ? (sp / 1000).toFixed(1) + ' km/s' : Math.round(sp) + ' m/s') + (P.warpK > 0.05 ? '  CRUISE' : P.drifting ? (g.sector === 2 ? '  FALLING' : '  DRIFT') : P.carry > 30 ? '  SLINGSHOT' : ''), bx + bw + 12, by + 10);
     if (g.railK > 0) { x.fillStyle = 'rgba(150,200,255,0.9)'; x.fillRect(bx, by + 22, bw * Math.min(1, g.railK / P.def.rail.charge), 2); }
   }
 }

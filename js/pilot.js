@@ -14,6 +14,7 @@ export class Pilot {
     this.pos = new THREE.Vector3(); this.vel = new THREE.Vector3();
     this.quat = new THREE.Quaternion(); this.aim = new THREE.Quaternion();
     this.ang = new THREE.Vector3();
+    this.extAcc = new THREE.Vector3(); this.carry = 0; this.momentum = false; // the well: outside pull, and speed kept from a fall
     this.trails = def.engines.map(() => new Trail(scene, 14, 0.42, def.engineColor));
     // engine glow sprites
     this.glows = def.engines.map(e => {
@@ -34,6 +35,7 @@ export class Pilot {
     this.vel.set(0, 0, -d.cruise).applyQuaternion(quat); this.ang.set(0, 0, 0);
     this.hull = d.hull; this.shield = d.shield; this.sinceHit = 99;
     this.boostE = 1; this.boostLock = 0; this.heat = 0; this.overheat = 0; this.fireT = 0; this.barrel = 0;
+    this.extAcc.set(0, 0, 0); this.carry = 0;
     this.dead = false; this.drifting = false; this.throttle = 0.5; this.speedK = 0; this.warpK = 0;
     this.obj.visible = true;
     for (const t of this.trails) t.reset(pos);
@@ -81,15 +83,20 @@ export class Pilot {
     const target = THREE.MathUtils.lerp(boosting ? d.boost : inp.brake ? d.brake : d.cruise, d.warp || d.boost, this.warpK * this.warpK);
     this.speedK += ((boosting ? 1 : inp.brake ? -1 : 0) - this.speedK) * (1 - Math.exp(-3 * dt));
     // drift: momentum is kept while the ship turns freely; letting go snaps the velocity back to the nose
+    const wasDrift = this.drifting;
     this.drifting = !!inp.drift;
+    // in the well, a free fall's speed is yours to keep when you take the stick again; it bleeds off slowly
+    if (this.momentum && wasDrift && !this.drifting) this.carry = Math.min(1400, Math.max(this.carry, this.vel.length() - target));
+    this.carry = Math.max(0, this.carry * Math.exp(-0.28 * dt) - 4 * dt);
     const fwd = this.forward.clone(), right = tv2.set(1, 0, 0).applyQuaternion(this.quat), up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.quat);
     if (this.drifting) {
       this.vel.multiplyScalar(Math.exp(-0.08 * dt));
       this.vel.addScaledVector(right, inp.strafe * d.strafe * 0.8 * dt).addScaledVector(up, inp.lift * d.strafe * 0.8 * dt);
     } else {
-      const desired = fwd.multiplyScalar(target).addScaledVector(right, inp.strafe * d.strafe).addScaledVector(up, inp.lift * d.strafe);
+      const desired = fwd.multiplyScalar(target + this.carry).addScaledVector(right, inp.strafe * d.strafe).addScaledVector(up, inp.lift * d.strafe);
       this.vel.lerp(desired, 1 - Math.exp(-d.accel * (1 + this.warpK * 2) * dt));
     }
+    this.vel.addScaledVector(this.extAcc, dt);
     this.pos.addScaledVector(this.vel, dt);
 
     // shield regenerates after a quiet spell
