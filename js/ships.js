@@ -1,0 +1,63 @@
+// Ship and enemy definitions, and loading of their (downloaded, CC BY) models.
+import * as THREE from 'three';
+import { loadGLTF } from './materials.js';
+
+const C = (r, g, b) => new THREE.Color(r, g, b);
+
+export const SHIPS = {
+  interceptor: {
+    name: 'Interceptor', model: 's_interceptor', len: 15, rotY: 0, radius: 5,
+    hull: 100, shield: 70, shieldRegen: 22, shieldDelay: 2.6,
+    turn: 2.4, rollRate: 3.2, accel: 3.0,
+    cruise: 125, boost: 290, brake: 35, strafe: 55, boostDrain: 0.32, boostRegen: 0.22,
+    gun: { rate: 13, dmg: 9, speed: 1250, spread: 0.0035, heat: 0.045, cool: 0.55, life: 1.5, color: C(7, 3.6, 1.1), len: 14, w: 0.32 },
+    muzzles: [[-2.6, -0.35, -6.2], [2.6, -0.35, -6.2]],
+    engines: [[-1.05, 0.55, 6.6], [1.05, 0.55, 6.6]],
+    engineColor: C(1.6, 0.75, 0.32),
+    cam: { back: 24, up: 6.2, look: 70 },
+  },
+};
+
+export const ENEMIES = {
+  drone: {
+    name: 'Drone', model: 'e_drone', len: 8, rotY: Math.PI, radius: 4.4,
+    hp: 26, speed: 150, turn: 2.8, score: 10,
+    gun: { rate: 1.3, burst: 3, gap: 0.11, dmg: 6, speed: 430, spread: 0.03, range: 650, cone: 0.22, life: 2.2, color: C(1.4, 5.5, 1.2), len: 7, w: 0.55 },
+    trail: C(0.5, 1.6, 0.4), trailW: 0.6, engine: [0, 0, 3],
+  },
+  fighter: {
+    name: 'Fighter', model: 'e_fighter', len: 14, rotY: Math.PI, radius: 6.5,
+    hp: 95, speed: 175, turn: 1.9, score: 30,
+    gun: { rate: 0.55, burst: 7, gap: 0.08, dmg: 7, speed: 520, spread: 0.018, range: 850, cone: 0.16, life: 2.2, color: C(6, 2.2, 4.5), len: 9, w: 0.6 },
+    trail: C(1.6, 0.5, 1.3), trailW: 1.1, engine: [0, 0.5, 5.2],
+  },
+};
+
+// a ready-to-clone model: centred, scaled to its length, nose along -Z
+const cache = new Map();
+export function shipModel(name, len, rotY, envMap) {
+  if (!cache.has(name)) cache.set(name, loadGLTF(name).then(g => {
+    const src = g.scene; src.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(src), size = box.getSize(new THREE.Vector3()), c = box.getCenter(new THREE.Vector3());
+    const s = len / Math.max(size.x, size.z);
+    const pivot = new THREE.Group(); pivot.add(src);
+    src.position.sub(c); pivot.scale.setScalar(s);
+    const holder = new THREE.Group(); holder.add(pivot); holder.rotation.y = rotY;
+    src.traverse(o => {
+      if (!o.isMesh) return;
+      o.castShadow = true; o.receiveShadow = true;
+      for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+        if (envMap) { m.envMap = envMap; m.envMapIntensity = 0.9; }
+        if (m.emissive && m.emissiveMap) m.emissiveIntensity = Math.max(m.emissiveIntensity, 2.2);
+        m.needsUpdate = true;
+      }
+    });
+    const T = new THREE.Group(); T.add(holder);
+    T.userData.size = size.multiplyScalar(s);
+    return T;
+  }));
+  return cache.get(name);
+}
+export function setEnv(envMap) {
+  for (const p of cache.values()) p.then(T => T.traverse(o => { if (!o.isMesh) return; for (const m of Array.isArray(o.material) ? o.material : [o.material]) { m.envMap = envMap; m.needsUpdate = true; } }));
+}

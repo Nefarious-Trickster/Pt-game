@@ -1,0 +1,88 @@
+// Flight HUD drawn on a 2D canvas: aim reticle, gun cross, enemy brackets, lead pip, bars, hit and damage markers.
+import * as THREE from 'three';
+
+const tv = new THREE.Vector3(), tv2 = new THREE.Vector3();
+const TEAL = '#9fe8e0', WARM = '#ffb070', RED = '#ff5a4a', DIM = 'rgba(200,235,230,0.55)';
+
+export class Hud {
+  constructor() {
+    this.cv = document.getElementById('hudcv');
+    this.x = this.cv.getContext('2d');
+    this.hitT = 0; this.killT = 0; this.dmg = []; // { ang, t }
+    this.resize();
+    addEventListener('resize', () => this.resize());
+  }
+  resize() { this.w = this.cv.width = innerWidth; this.h = this.cv.height = innerHeight; }
+  // world point -> screen; z>1 means behind
+  proj(p, cam) { tv.copy(p).project(cam); return { x: (tv.x * 0.5 + 0.5) * this.w, y: (-tv.y * 0.5 + 0.5) * this.h, behind: tv.z > 1, nx: tv.x, ny: tv.y }; }
+  hit(kill) { this.hitT = 0.16; if (kill) this.killT = 0.35; }
+  damageFrom(dirScreenAngle) { this.dmg.push({ a: dirScreenAngle, t: 0.9 }); }
+
+  draw(dt, g) {
+    const x = this.x, W = this.w, H = this.h, cam = g.camera, P = g.player;
+    x.clearRect(0, 0, W, H);
+    if (!g.playing || P.dead) return;
+    x.lineCap = 'round';
+    // enemies: brackets on screen, arrows at the edge when off it
+    const cx = W / 2, cy = H / 2, R = Math.min(W, H) * 0.42;
+    for (const e of g.enemies) {
+      if (e.dead) continue;
+      const s = this.proj(e.pos, cam), dist = e.pos.distanceTo(P.pos);
+      const on = !s.behind && s.x > 0 && s.x < W && s.y > 0 && s.y < H;
+      const col = e === g.target ? WARM : 'rgba(255,120,95,0.85)';
+      if (on) {
+        const r = Math.max(7, Math.min(40, 2600 * e.def.radius / Math.max(40, dist) / (cam.fov / 70)));
+        x.strokeStyle = col; x.lineWidth = e === g.target ? 2 : 1.3;
+        const q = r * 0.45;
+        x.beginPath();
+        for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { x.moveTo(s.x + sx * r, s.y + sy * (r - q)); x.lineTo(s.x + sx * r, s.y + sy * r); x.lineTo(s.x + sx * (r - q), s.y + sy * r); }
+        x.stroke();
+        if (e.hp < e.def.hp) { x.fillStyle = 'rgba(0,0,0,0.45)'; x.fillRect(s.x - r, s.y + r + 4, r * 2, 3); x.fillStyle = col; x.fillRect(s.x - r, s.y + r + 4, r * 2 * e.hp / e.def.hp, 3); }
+        if (e === g.target) { x.fillStyle = WARM; x.font = '500 11px "IBM Plex Mono", monospace'; x.textAlign = 'left'; x.fillText(Math.round(dist) + ' m', s.x + r + 6, s.y - r + 9); }
+      } else {
+        let ax = s.nx, ay = -s.ny; if (s.behind) { ax = -ax; ay = -ay; }
+        const a = Math.atan2(ay, ax), px = cx + Math.cos(a) * R, py = cy + Math.sin(a) * R;
+        x.save(); x.translate(px, py); x.rotate(a); x.fillStyle = dist < 500 ? RED : 'rgba(255,120,95,0.6)';
+        x.beginPath(); x.moveTo(9, 0); x.lineTo(-5, -6); x.lineTo(-5, 6); x.closePath(); x.fill(); x.restore();
+      }
+    }
+    // lead pip on the target
+    if (g.target && g.lead) {
+      const s = this.proj(g.lead, cam);
+      if (!s.behind) { x.strokeStyle = WARM; x.lineWidth = 1.5; x.beginPath(); x.arc(s.x, s.y, 6, 0, Math.PI * 2); x.stroke(); x.beginPath(); x.moveTo(s.x - 2, s.y); x.lineTo(s.x + 2, s.y); x.stroke(); }
+    }
+    // gun cross: where the nose (and the guns) point
+    const gp = this.proj(tv2.copy(P.pos).addScaledVector(P.forward, 700), cam);
+    if (!gp.behind) {
+      x.strokeStyle = P.overheat > 0 ? RED : TEAL; x.lineWidth = 1.6;
+      x.beginPath(); x.moveTo(gp.x - 11, gp.y); x.lineTo(gp.x - 4, gp.y); x.moveTo(gp.x + 4, gp.y); x.lineTo(gp.x + 11, gp.y); x.moveTo(gp.x, gp.y - 11); x.lineTo(gp.x, gp.y - 4); x.moveTo(gp.x, gp.y + 4); x.lineTo(gp.x, gp.y + 11); x.stroke();
+    }
+    // aim reticle (where you are steering) with the gun heat arc
+    const ap = this.proj(tv2.copy(cam.position).addScaledVector(P.aimDir(tv), 1000), cam);
+    x.strokeStyle = DIM; x.lineWidth = 1.4;
+    x.beginPath(); x.arc(ap.x, ap.y, 18, 0, Math.PI * 2); x.stroke();
+    if (P.heat > 0.02) { x.strokeStyle = P.overheat > 0 ? RED : P.heat > 0.75 ? WARM : TEAL; x.lineWidth = 3; x.beginPath(); x.arc(ap.x, ap.y, 24, Math.PI * 0.75, Math.PI * (0.75 + 0.5 * P.heat)); x.stroke(); }
+    // hit / kill marker
+    if (this.hitT > 0 || this.killT > 0) {
+      this.hitT -= dt; this.killT -= dt;
+      const k = this.killT > 0; x.strokeStyle = k ? WARM : '#ffffff'; x.lineWidth = k ? 2.6 : 1.8; const r0 = 6, r1 = k ? 16 : 12;
+      x.beginPath(); for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { x.moveTo(ap.x + sx * r0, ap.y + sy * r0); x.lineTo(ap.x + sx * r1, ap.y + sy * r1); } x.stroke();
+    }
+    // damage direction arcs
+    this.dmg = this.dmg.filter(d => (d.t -= dt) > 0);
+    for (const d of this.dmg) { x.strokeStyle = `rgba(255,70,50,${Math.min(1, d.t * 1.5)})`; x.lineWidth = 6; x.beginPath(); x.arc(cx, cy, R * 0.55, d.a - 0.3, d.a + 0.3); x.stroke(); }
+    // bars: shield, hull, boost
+    const bw = Math.min(320, W * 0.26), bx = cx - bw / 2, by = H - 46;
+    const bar = (y, k, col, label) => {
+      x.fillStyle = 'rgba(10,16,18,0.5)'; x.fillRect(bx, y, bw, 5);
+      x.fillStyle = col; x.fillRect(bx, y, bw * Math.max(0, k), 5);
+      x.fillStyle = DIM; x.font = '500 9.5px "IBM Plex Mono", monospace'; x.textAlign = 'right'; x.fillText(label, bx - 8, y + 5.5);
+    };
+    bar(by, P.shield / P.def.shield, '#7fd6ff', 'SHIELD');
+    bar(by + 11, P.hull / P.def.hull, P.hull < P.def.hull * 0.3 ? RED : '#f2efe6', 'HULL');
+    bar(by + 22, P.boostE, P.boostLock > 0 ? RED : WARM, 'BOOST');
+    // speed
+    x.fillStyle = DIM; x.textAlign = 'left'; x.font = '500 11px "IBM Plex Mono", monospace';
+    x.fillText(Math.round(P.vel.length()) + ' m/s' + (P.drifting ? '  DRIFT' : ''), bx + bw + 12, by + 10);
+  }
+}

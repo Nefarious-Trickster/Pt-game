@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Longlight</title>
 <link rel="artifact-thumbnail" href="thumb.jpg">
-<meta name="claude:search" content="Longlight is a cinematic first-person space exploration game. You are the only crew aboard a 300-metre deep-space ship: wake it in the dark, open the viewport, and fly it through a ringed gas giant's system. It has a ringed gas giant drawn from real planetary imagery, a recorded orchestral and ambient score, and a story told over the radio, in the vein of Interstellar or a solo nuclear control-room sim.">
+<meta name="claude:search" content="Longlight is a third-person space combat roguelite in the browser. Fly a fighter against an alien swarm through the rings of a gas giant: mouse-aim flight, boost and drift, guns, waves of drones and fighters, explosions, and a recorded orchestral score.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,500;1,300;1,400&family=IBM+Plex+Mono:wght@300;400;500;600&family=Inter+Tight:wght@300;400;500;600&display=swap" rel="stylesheet">
@@ -19,119 +19,35 @@
 </head>
 <body>
 <div id="app"></div>
-
-<!-- cinematic layers -->
-<div id="letterbox"><div class="bar top"></div><div class="bar bottom"></div></div>
-<div id="fade"></div>
-<div id="titlecard"><div class="t-main"></div><div class="t-sub"></div></div>
-<div id="caption"></div>
-<div id="subs"></div>
-
-<!-- objective: always above every panel (console, reader, helm) -->
-<div id="objective"><div class="obj-head">Objective</div><div class="obj-text"></div></div>
-<div id="mission"><div class="m-head">New objective</div><div class="m-text"></div></div>
-<!-- first person HUD -->
-<div id="hud">
-  <div id="crosshair"></div>
-  <div id="prompt"><span class="key">E</span><span class="label"></span><svg class="hold" viewBox="0 0 36 36"><circle cx="18" cy="18" r="15"/></svg></div>
-  <div id="alerts"></div>
-  <div id="statusbar">
-    <div class="sb" id="sb-core"><span>CORE</span><b>—</b></div>
-    <div class="sb" id="sb-power"><span>NET</span><b>—</b></div>
-    <div class="sb" id="sb-batt"><span>BATT</span><b>—</b></div>
-    <div class="sb" id="sb-hull"><span>HULL</span><b>—</b></div>
-  </div>
-  <div id="hint"></div>
-</div>
-
-<!-- helm HUD -->
-<div id="helm">
-  <div id="helm-target"><div class="br"></div><div class="lbl"></div></div>
-  <div id="helm-vel"></div>
-  <div id="helm-left">
-    <div class="h-title">HELM</div>
-    <div class="h-row"><span>VELOCITY</span><b id="h-vel">0</b></div>
-    <div class="h-row"><span>TARGET</span><b id="h-tgt">—</b></div>
-    <div class="h-row"><span>RANGE</span><b id="h-rng">—</b></div>
-    <div class="h-row"><span>ETA</span><b id="h-eta">—</b></div>
-    <div class="h-row"><span>ALIGN ERR</span><b id="h-err">—</b></div>
-    <div class="h-row"><span>ASSIST</span><b id="h-assist">OFF</b></div>
-  </div>
-  <div id="helm-right">
-    <div class="h-title">DRIVE</div>
-    <div id="throttle"><div class="fill"></div><div class="cmd"></div></div>
-    <div class="h-row"><span>THRUST</span><b id="h-thr">0%</b></div>
-  </div>
-  <div id="helm-keys">W/S pitch · A/D yaw · Q/E roll · R/F or wheel throttle · X cut · G align · mouse look</div>
-</div>
-
-<!-- engineering console -->
-<div id="eng">
-  <div class="eng-frame">
-    <div class="eng-head"><div>WREN · POWER &amp; THERMAL</div><div id="eng-clock"></div><button id="eng-close">LEAVE CONSOLE  [E]</button></div>
-    <div class="eng-body">
-      <div class="eng-col">
-        <div class="panel">
-          <div class="p-title">REACTOR</div>
-          <canvas id="eng-mimic" width="560" height="300"></canvas>
-          <div class="rods">
-            <label>CONTROL RODS · WITHDRAWN</label>
-            <input type="range" id="rod" min="0" max="100" step="1" value="0">
-            <div class="rodvals"><span id="rod-cmd">0%</span><span id="rod-act">act 0%</span></div>
-          </div>
-          <div class="btnrow">
-            <button class="tog" data-sys="pumpA">PUMP A</button>
-            <button class="tog" data-sys="pumpB">PUMP B</button>
-            <button class="tog" data-sys="radiators">DEPLOY RADIATORS</button>
-            <button class="danger" id="scram">SCRAM</button>
-          </div>
-        </div>
-        <div class="panel">
-          <div class="p-title">TRENDS · 90 s</div>
-          <canvas id="eng-trend" width="560" height="160"></canvas>
-        </div>
-      </div>
-      <div class="eng-col">
-        <div class="panel">
-          <div class="p-title">BUSES &amp; LOADS</div>
-          <div id="buses"></div>
-        </div>
-        <div class="panel">
-          <div class="p-title">SUPPLY</div>
-          <div class="kv"><span>Generator</span><b id="e-gen">—</b></div>
-          <div class="kv"><span>Shore power</span><b id="e-shore">—</b></div>
-          <div class="kv"><span>Demand</span><b id="e-dem">—</b></div>
-          <div class="kv"><span>Battery</span><b id="e-bat">—</b></div>
-          <div class="btnrow"><button class="tog" data-sys="shore">SHORE LINK</button></div>
-        </div>
-        <div class="panel">
-          <div class="p-title">ANNUNCIATOR</div>
-          <div id="annunc"></div>
-        </div>
-      </div>
-    </div>
-  </div>
-</div>
-
-<!-- reading terminal -->
-<div id="reader"><div class="r-frame"><div class="r-head"><span id="r-title"></span><button id="r-close">CLOSE  [E]</button></div><div id="r-body"></div></div></div>
-
-
-<!-- menus -->
+<canvas id="hudcv"></canvas>
+<div id="topbar">SCORE<b id="score">0</b></div>
+<div id="banner"><div class="b-head"></div><div class="b-sub"></div></div>
+<div id="warn">LEAVING THE SEAM · TURN BACK</div>
+<div id="keys">MOUSE steer · CLICK fire<br>W / SPACE boost · S brake<br>A D strafe · R F lift · Q E roll<br>SHIFT drift · ESC pause</div>
 <div id="start">
   <div class="s-inner">
     <div class="s-title">LONGLIGHT</div>
-    <div class="s-sub">a voyage in chapters</div>
-    <button id="s-go">Begin</button>
+    <div class="s-sub">hold the line</div>
+    <button id="s-go">Launch</button>
     <div class="s-note">Headphones recommended · mouse &amp; keyboard</div>
     <div class="s-load" id="s-load">loading</div>
   </div>
-  <div class="credits">Music by Scott Buckley (www.scottbuckley.com.au), released under CC BY 4.0: "Last and First Light", "Cirrus", "Adrift Among Infinite Stars", "Hymn to the Dawn", "Permafrost", "The Long Dark", "Decoherence", "The Encounter", "Celestial", "Age of Wonder", "Aphelion".<br>Milky Way: NASA/Goddard Space Flight Center Scientific Visualization Studio, Gaia DR2: ESA/Gaia/DPAC. Stars: ESA Hipparcos and Tycho-2 catalogues via NASA HEASARC. Gas giant &amp; ring imagery: Solar System Scope (CC BY 4.0). Ice moon: USGS Astrogeology / NASA/JPL Voyager-Galileo mosaic.<br>Station &amp; relay models: NASA 3D Resources (Gateway, TDRS). Materials: ambientCG.com (CC0). HDRIs, props &amp; rock scans: Poly Haven (CC0).<br>Ship interior, CC BY 4.0 via Sketchfab: "Sci Fi Hallway FREE" by Seesha; "Spaceship Corridor" by the_table; "Sci-fi corridor" by 3dhdscan; "Draft Sci-fi Nuclear Reactor" by 19vitali99; "Sci Fi Environment Tile Set" by JJ Chalupnik; "Wall Console" by LuddePudde; "Sci Fi Wall Bridge With Monitor" by Siamak Tavakoli; "Valve Wheel 3D scan" by grafi; "Spaceship 003 - Control Room Concept" and "Spaceship meeting room concept" by mixmamo.studio; "Spaceship Corridor by Jungle Jim" by Jungle Jim; "Futuristic Room" by denis_cliofas; "Sci Fi Spaceship Door" by Helindu; "Sci-Fi Room or Industrial Space" by jimbogies. Exterior: "D.S.S. Harbinger battle cruiser" by Comrade1280 (CC BY 4.0). Simplified and repacked.</div>
+  <div class="credits">Music by Scott Buckley (www.scottbuckley.com.au), CC BY 4.0: "Last and First Light", "Cirrus", "Adrift Among Infinite Stars", "Hymn to the Dawn", "Permafrost", "The Long Dark", "Decoherence", "The Encounter", "Celestial", "Age of Wonder", "Aphelion".<br>Ships, CC BY 4.0 via Sketchfab: "Space Fighter" by Comrade1280; "Organic alien spaceship" by ricksticky; "Spaceship Organic" by tinkov. Sound effects: "50 CC0 Sci-Fi SFX", "60 CC0 Sci-Fi SFX" by rubberduck (OpenGameArt, CC0).<br>Milky Way: NASA/Goddard Space Flight Center Scientific Visualization Studio, Gaia DR2: ESA/Gaia/DPAC. Stars: ESA Hipparcos and Tycho-2 catalogues via NASA HEASARC. Gas giant &amp; ring imagery: Solar System Scope (CC BY 4.0). Ice moon: USGS Astrogeology / NASA/JPL. Station &amp; relay: NASA 3D Resources. HDRI &amp; rock scans: Poly Haven (CC0).</div>
 </div>
-<div id="pause"><div class="p-inner"><div class="p-head">PAUSED</div><button id="p-resume">Resume</button><div class="p-vol"><label>Music</label><input type="range" id="v-music" min="0" max="1" step="0.01" value="0.8"></div><div class="p-vol"><label>Effects</label><input type="range" id="v-sfx" min="0" max="1" step="0.01" value="0.8"></div><div class="p-vol"><label>Quality</label><select id="v-q"><option value="high">High</option><option value="med">Medium</option><option value="low">Low</option></select></div><div class="p-keys">W/S pitch · A/D yaw · Q/E roll · R/F or wheel throttle · X cut thrust · G align assist · Esc pause</div><div class="credits">Music by Scott Buckley (www.scottbuckley.com.au), released under CC BY 4.0: "Last and First Light", "Cirrus", "Adrift Among Infinite Stars", "Hymn to the Dawn", "Permafrost", "The Long Dark", "Decoherence", "The Encounter", "Celestial", "Age of Wonder", "Aphelion".<br>Milky Way: NASA/Goddard Space Flight Center Scientific Visualization Studio, Gaia DR2: ESA/Gaia/DPAC. Stars: ESA Hipparcos and Tycho-2 catalogues via NASA HEASARC. Gas giant &amp; ring imagery: Solar System Scope (CC BY 4.0). Ice moon: USGS Astrogeology / NASA/JPL Voyager-Galileo mosaic.<br>Station &amp; relay models: NASA 3D Resources (Gateway, TDRS). Materials: ambientCG.com (CC0). HDRIs, props &amp; rock scans: Poly Haven (CC0).<br>Ship interior, CC BY 4.0 via Sketchfab: "Sci Fi Hallway FREE" by Seesha; "Spaceship Corridor" by the_table; "Sci-fi corridor" by 3dhdscan; "Draft Sci-fi Nuclear Reactor" by 19vitali99; "Sci Fi Environment Tile Set" by JJ Chalupnik; "Wall Console" by LuddePudde; "Sci Fi Wall Bridge With Monitor" by Siamak Tavakoli; "Valve Wheel 3D scan" by grafi; "Spaceship 003 - Control Room Concept" and "Spaceship meeting room concept" by mixmamo.studio; "Spaceship Corridor by Jungle Jim" by Jungle Jim; "Futuristic Room" by denis_cliofas; "Sci Fi Spaceship Door" by Helindu; "Sci-Fi Room or Industrial Space" by jimbogies. Exterior: "D.S.S. Harbinger battle cruiser" by Comrade1280 (CC BY 4.0). Simplified and repacked.</div>
+<div id="dead"><div class="d-inner">
+  <div class="d-head">SIGNAL LOST</div>
+  <div class="d-stats"><div>WAVE<b id="d-wave">0</b></div><div>KILLS<b id="d-kills">0</b></div><div>SCORE<b id="d-score">0</b></div></div>
+  <button id="d-again">Fly again</button>
+  <div class="d-hint">or press R</div>
 </div></div>
-<div id="gameover"><div class="go-inner"><div class="go-head"></div><div class="go-sub"></div><button id="go-retry">Try again from checkpoint</button></div></div>
-
-<script type="module" src="js/main.js"></script>
+<div id="pause"><div class="p-inner"><div class="p-head">PAUSED</div><button id="p-resume">Resume</button>
+  <div class="p-vol"><label>Music</label><input type="range" id="v-music" min="0" max="1" step="0.01" value="0.8"></div>
+  <div class="p-vol"><label>Effects</label><input type="range" id="v-sfx" min="0" max="1" step="0.01" value="0.8"></div>
+  <div class="p-vol"><label>Mouse</label><input type="range" id="v-sens" min="0.4" max="2.2" step="0.05" value="1"></div>
+  <div class="p-vol"><label>Quality</label><select id="v-q"><option value="high">High</option><option value="med">Medium</option><option value="low">Low</option></select></div>
+  <div class="p-keys">Mouse steer · click fire · W/Space boost · S brake · A/D strafe · R/F lift · Q/E roll · Shift drift</div>
+  <div class="credits">Music by Scott Buckley (www.scottbuckley.com.au), CC BY 4.0: "Last and First Light", "Cirrus", "Adrift Among Infinite Stars", "Hymn to the Dawn", "Permafrost", "The Long Dark", "Decoherence", "The Encounter", "Celestial", "Age of Wonder", "Aphelion".<br>Ships, CC BY 4.0 via Sketchfab: "Space Fighter" by Comrade1280; "Organic alien spaceship" by ricksticky; "Spaceship Organic" by tinkov. Sound effects: "50 CC0 Sci-Fi SFX", "60 CC0 Sci-Fi SFX" by rubberduck (OpenGameArt, CC0).<br>Milky Way: NASA/Goddard Space Flight Center Scientific Visualization Studio, Gaia DR2: ESA/Gaia/DPAC. Stars: ESA Hipparcos and Tycho-2 catalogues via NASA HEASARC. Gas giant &amp; ring imagery: Solar System Scope (CC BY 4.0). Ice moon: USGS Astrogeology / NASA/JPL. Station &amp; relay: NASA 3D Resources. HDRI &amp; rock scans: Poly Haven (CC0).</div>
+</div></div>
+<script type="module" src="js/game.js"></script>
 </body>
 </html>
