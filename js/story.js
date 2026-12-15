@@ -330,7 +330,7 @@ export class Story {
       { const B = g.ship.anchors.helmEye; await this.shot({ space: 'ship', from: V(B.x, B.y, B.z + 0.4), to: V(B.x, B.y - 0.04, B.z - 0.2), look: V(B.x + 0.2, 2.6, B.z - 3.95), lookTo: V(B.x, 2.2, B.z - 10.95), fov: 70, dur: 10, ease: EASE.inOut, interior: true, exterior: false }); }
       await fly;
       c.end(); c.letterbox(false);
-      g.flight.vel.set(0, 0, 0);
+      g.flight.vel.set(0, 0, 0); g.sys.throttleCmd = 0; g.sys.throttleAct = 0;
       this.seat(); g.ui.setHelm(true);
       g.ui.setHud(true);
       g.audio.setStatic(0);
