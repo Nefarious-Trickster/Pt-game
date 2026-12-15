@@ -12,7 +12,7 @@ export const SHIPS = {
     cruise: 170, boost: 430, brake: 45, strafe: 50, boostDrain: 0.26, boostRegen: 0.2,
     warp: 2600,
     gun: { rate: 9, dmg: 11, speed: 1900, spread: 0.003, heat: 0.04, cool: 0.5, life: 2.2, color: C(6, 4.4, 2.6), len: 26, w: 0.24 },
-    rail: { charge: 0.85, dmg: 140, range: 7000, cool: 2.2, color: C(2.4, 4.2, 9) },
+    rail: { charge: 0.55, dmg: 220, range: 7000, cool: 1.4, color: C(2.4, 4.2, 9) },
     muzzles: [[-3.4, -1.2, -12.5], [3.4, -1.2, -12.5]],
     engines: [[-2.6, 0.6, 12.4], [2.6, 0.6, 12.4]],
     engineColor: C(1.3, 0.9, 0.55),

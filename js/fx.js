@@ -238,14 +238,14 @@ export class Beams {
       const mk = () => new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
       const core = mk(), glow = mk(); core.frustumCulled = glow.frustumCulled = false;
       core.visible = glow.visible = false; scene.add(core, glow);
-      this.list.push({ core, glow, t: 0, life: 0.55, col: new THREE.Color() });
+      this.list.push({ core, glow, t: 0, life: 0.7, col: new THREE.Color() });
     }
     this.i = 0;
   }
-  fire(from, to, color) {
+  fire(from, to, color, w = 0.3) {
     const b = this.list[this.i = (this.i + 1) % this.list.length], len = from.distanceTo(to);
     for (const m of [b.core, b.glow]) { m.position.copy(from); m.lookAt(to); m.visible = true; }
-    b.core.scale.set(0.12, 0.12, len); b.glow.scale.set(0.6, 0.6, len);
+    b.w = w; b.core.scale.set(0.12 + 0.4 * w, 0.12 + 0.4 * w, len); b.glow.scale.set(0.6 + 2 * w, 0.6 + 2 * w, len);
     b.col.copy(color); b.t = b.life;
   }
   update(dt) {
@@ -254,7 +254,7 @@ export class Beams {
       b.t -= dt; const k = Math.max(0, b.t / b.life);
       b.core.material.color.copy(b.col).multiplyScalar(1.6 * k * k);
       b.glow.material.color.copy(b.col).multiplyScalar(0.16 * k);
-      b.glow.scale.x = b.glow.scale.y = 0.6 + (1 - k) * 1.6;
+      b.glow.scale.x = b.glow.scale.y = 0.6 + 2 * (b.w || 0) + (1 - k) * (1.6 + 4 * (b.w || 0));
       if (b.t <= 0) b.core.visible = b.glow.visible = false;
     }
   }

@@ -166,7 +166,6 @@ export class Hud {
       if (g.heat > 0.02) bar(by - 22, Math.min(1, g.heat), `rgba(255,150,80,${0.9 * fl})`, 'HEAT');
       x.font = '500 10.5px "IBM Plex Mono", monospace'; x.textAlign = 'center';
       const deep = rs < 3.2, ty = by - (g.heat > 0.02 ? 32 : 14);
-      if (g.latched > 0) { x.fillStyle = `rgba(255,170,90,${fl})`; x.fillText(g.latched + ' ON THE HULL · ROLL HARD TO SHAKE THEM (Q / E)', cx, ty - 14); }
       x.fillStyle = deep ? `rgba(255,90,70,${fl})` : g.heat > 0.02 ? 'rgba(255,170,110,0.9)' : DIM;
       x.fillText(deep ? 'TOO DEEP · CLIMB OUT' : g.heat > 0.02 ? 'IN THE DISK · GET OUT OF THE PLANE' : 'HORIZON ' + ((rs - 1) * g.bhRs / 1000).toFixed(1) + ' km  ·  PULL ' + (g.pull / 9.81).toFixed(1) + ' g', cx, ty);
     }

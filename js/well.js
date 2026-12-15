@@ -25,7 +25,7 @@ export const WELL = {
     snd: ['pulse', 0.55],
   },
   brood: {
-    name: 'Brood', model: 'e_brood', len: 9, radius: 6, hp: 12, score: 6, speed: 330,
+    name: 'Brood', model: 'e_brood', len: 11, radius: 9, hp: 12, score: 6, speed: 240,
     trail: C(2.2, 1.0, 0.25), trailW: 0.7, engine: [0, 0, 0],
   },
 };
@@ -360,47 +360,60 @@ export class Lantern extends Thing {
 }
 
 // ---------------------------------------------------------------- brood
+// a loose cloud that drifts after you; one at a time a cell ripens (it glows hot), then darts straight
+// at where you are. Read the glow, slip the dart. Shoot one and it bursts, and takes its neighbours with it.
 export class Brood extends Thing {
   constructor(scene, model) {
     super(scene, 'brood', model);
-    this.latched = false; this.stun = 0; this.local = new THREE.Vector3(); this.wob = new THREE.Vector3().randomDirection();
-    this.spawnT = 0.4;
+    this.state = 'drift'; this.stateT = 0; this.wob = new THREE.Vector3().randomDirection(); this.spawnT = 0.4;
+    this.aim = new THREE.Vector3(); this.passed = false; this.minD = 1e9;
+    this.glow = glowSprite(C(3.4, 1.5, 0.35), 14); this.glow.material.opacity = 0.25; this.obj.add(this.glow);
+    this.hold = new THREE.Vector3().randomDirection().multiplyScalar(170 + Math.random() * 120);
   }
+  get ripe() { return this.state === 'ripen' || this.state === 'dart'; }
   update(dt, w) {
     const P = w.player, d = this.def;
-    this.hitT = Math.max(0, this.hitT - dt); this.spawnT = Math.max(0, this.spawnT - dt); this.stun = Math.max(0, this.stun - dt);
-    if (this.latched) {
-      // riding the hull
-      this.pos.copy(this.local).applyMatrix4(P.obj.matrixWorld); this.vel.copy(P.vel);
-      this.quat.copy(P.quat);
-      this._place();
-      this.trail.push(this.pos, dt, 0.03);
-      return;
-    }
+    this.hitT = Math.max(0, this.hitT - dt); this.spawnT = Math.max(0, this.spawnT - dt); this.stateT += dt;
     // everything falls, them included
     gravityAt(tv.copy(this.pos).sub(BH_POS), tv2);
-    this.vel.addScaledVector(tv2, dt);
-    if (this.stun <= 0 && !P.dead) {
-      const toP = tv.copy(P.pos).sub(this.pos), dist = toP.length();
-      this.wob.applyAxisAngle(tv3.set(Math.sin(this.seed), 1, Math.cos(this.seed)).normalize(), dt * 1.7);
-      const want = toP.divideScalar(Math.max(1, dist)).multiplyScalar(d.speed).addScaledVector(P.vel, dist < 400 ? 0.9 : 0.4).addScaledVector(this.wob, Math.min(90, dist * 0.2));
-      const acc = tv2.copy(want).sub(this.vel).clampLength(0, 240);
-      this.vel.addScaledVector(acc, dt);
-      if (dist < 13 + P.def.radius && this.spawnT <= 0) {
-        this.latched = true;
-        this.local.set((Math.random() - 0.5) * 9, 1.5 + Math.random() * 2.5, (Math.random() - 0.5) * 18);
-        w.onLatch && w.onLatch(this);
+    if (this.state !== 'dart') this.vel.addScaledVector(tv2, dt);
+    const toP = tv.copy(P.pos).sub(this.pos), dist = toP.length();
+    if (this.state === 'drift') {
+      // hang around the player at a few hundred metres, wobbling
+      this.wob.applyAxisAngle(tv3.set(Math.sin(this.seed), 1, Math.cos(this.seed)).normalize(), dt * 1.3);
+      const goal = tv2.copy(P.pos).add(this.hold).addScaledVector(this.wob, 22).sub(this.pos);
+      const want = goal.multiplyScalar(0.9).clampLength(0, d.speed).add(P.vel);
+      this.vel.addScaledVector(tv3.copy(want).sub(this.vel).clampLength(0, 260), dt);
+      this.hold.applyAxisAngle(UP, dt * 0.25);
+      if (this.stateT > 1.5 && dist < 520 && this.spawnT <= 0 && !P.dead && w.canRipen(this)) { this.state = 'ripen'; this.stateT = 0; w.onRipen && w.onRipen(this); }
+    } else if (this.state === 'ripen') {
+      // stop, swell, glow: it's coming
+      this.vel.multiplyScalar(Math.exp(-3 * dt));
+      if (this.stateT > 1.15) {
+        this.state = 'dart'; this.stateT = 0; this.minD = 1e9; this.passed = false;
+        const t = dist / 620;
+        this.aim.copy(P.pos).addScaledVector(P.vel, t * 0.5).sub(this.pos).normalize();
+        this.vel.copy(this.aim).multiplyScalar(620);
+        w.onDart && w.onDart(this);
       }
+    } else if (this.state === 'dart') {
+      // straight, no steering: it goes where it went
+      const r = 13 + P.def.radius;
+      if (dist < r && !P.dead) { w.onBroodHit(this); return; }
+      if (dist < this.minD) this.minD = dist; else if (!this.passed && this.minD < 70) { this.passed = true; w.onNearMiss && w.onNearMiss(); }
+      if (this.stateT > 1.25) { this.state = 'drift'; this.stateT = -1.5; this.vel.multiplyScalar(0.25); }
     }
     this.pos.addScaledVector(this.vel, dt);
     tm.lookAt(this.pos, tv.copy(this.pos).add(this.vel), UP); tq.setFromRotationMatrix(tm);
     this.quat.slerp(tq, 1 - Math.exp(-4 * dt));
+    // the tell: a hot swelling glow
+    const k = this.state === 'ripen' ? Math.min(1, this.stateT / 1.15) : this.state === 'dart' ? 1 : 0;
+    this.glow.material.opacity = 0.25 + 0.75 * k * (this.state === 'ripen' ? 0.7 + 0.3 * Math.sin(this.stateT * 40) : 1);
+    this.glow.scale.setScalar(14 + 30 * k);
     this._place();
+    if (this.state === 'ripen') this.obj.scale.multiplyScalar(1 + 0.25 * k);
+    this.trail.intensity = this.state === 'dart' ? 2.2 : 0.6;
     this.trail.push(this.pos, dt, 0.03);
   }
-  // thrown off by a hard roll: flung outward, dazed for a moment
-  shake(P) {
-    this.latched = false; this.stun = 1.6;
-    this.vel.copy(P.vel).add(tv.copy(this.pos).sub(P.pos).normalize().multiplyScalar(260 + Math.random() * 120)).add(tv2.randomDirection().multiplyScalar(60));
-  }
+  dispose() { super.dispose(); this.glow.material.dispose(); }
 }
