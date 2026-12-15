@@ -74,7 +74,7 @@ export class Pilot {
     this.boostLock = Math.max(0, this.boostLock - dt);
     const boosting = inp.boost && this.boostE > 0.02 && this.boostLock <= 0;
     if (boosting) { this.boostE = Math.max(0, this.boostE - d.boostDrain * dt); if (this.boostE <= 0.02) this.boostLock = 1.2; }
-    else if (!inp.boost) this.boostE = Math.min(1, this.boostE + d.boostRegen * dt);
+    else if (!inp.boost) this.boostE = Math.min(1, this.boostE + d.boostRegen * dt * (0.35 + 0.65 * (this.lightK ?? 1)));
     this.boosting = boosting;
     // warp cruise: crosses kilometres in seconds; spools up slowly, drops fast
     this.warpK = (this.warpK || 0) + ((inp.warp ? 1 : 0) - (this.warpK || 0)) * (1 - Math.exp(-(inp.warp ? 0.55 : 3.5) * dt));
@@ -94,7 +94,7 @@ export class Pilot {
 
     // shield regenerates after a quiet spell
     this.sinceHit += dt;
-    if (this.sinceHit > d.shieldDelay) this.shield = Math.min(d.shield, this.shield + d.shieldRegen * dt);
+    if (this.sinceHit > d.shieldDelay) this.shield = Math.min(d.shield, this.shield + d.shieldRegen * dt * (this.lightK ?? 1));
     // guns
     this.heat = Math.max(0, this.heat - d.gun.cool * dt * (this.overheat > 0 ? 1.4 : 1));
     if (this.overheat > 0) { this.overheat -= dt; if (this.overheat <= 0) this.heat = Math.min(this.heat, 0.6); }

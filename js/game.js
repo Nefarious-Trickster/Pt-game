@@ -14,11 +14,12 @@ import { Enemy, Rocks } from './enemies.js';
 import { Bolts, Particles, Flashes, LightPool, Beams, explode, sparks } from './fx.js';
 import { Hud } from './hud.js';
 import { Sfx } from './sfx.js';
+import { Flock, loadMote } from './swarm.js';
 
 const $ = s => document.querySelector(s);
 const params = new URLSearchParams(location.search);
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
-const tv = new THREE.Vector3(), tv2 = new THREE.Vector3(), tq = new THREE.Quaternion(), tm = new THREE.Matrix4();
+const tv = new THREE.Vector3(), tv2 = new THREE.Vector3(), tv3 = new THREE.Vector3(), tq = new THREE.Quaternion(), tm = new THREE.Matrix4();
 const IDQ = new THREE.Quaternion();
 // the arena: the Seam, a gap in the rings, with the gas giant 13 km away
 const ARENA = POS.seamCenter.clone();
@@ -28,7 +29,7 @@ class Game {
     this.clock = new THREE.Clock();
     this.time = 0; this.playing = false; this.paused = false; this.state = 'menu';
     this.keys = {}; this.firing = false; this.mouse = { dx: 0, dy: 0 };
-    this.enemies = []; this.wave = 0; this.score = 0; this.kills = 0; this.fireScale = 1;
+    this.enemies = []; this.flocks = []; this.wave = 0; this.light = 1; this.energy = 1; this.score = 0; this.kills = 0; this.fireScale = 1;
     this.shake = 0; this.quality = 'high';
 
     const r = this.renderer = new THREE.WebGLRenderer({ antialias: false, logarithmicDepthBuffer: true, powerPreference: 'high-performance' });
@@ -67,7 +68,8 @@ class Game {
     this.rocks = new Rocks(list);
     const env = this.world.hwEnv;
     const def = SHIPS.interceptor;
-    const [pm] = await Promise.all([shipModel(def.model, def.len, def.rotY, env), ...Object.values(ENEMIES).map(e => shipModel(e.model, e.len, e.rotY, env))]);
+    const [pm] = await Promise.all([shipModel(def.model, def.len, def.rotY, env), loadMote(), ...Object.values(ENEMIES).map(e => shipModel(e.model, e.len, e.rotY, env))]);
+    this.sunI0 = this.world.sun.intensity;
     this.player = new Pilot(this.scene, def, pm.clone());
     this.player.reset(this.spawnPoint(), new THREE.Quaternion().setFromRotationMatrix(tm.lookAt(this.spawnPoint(), V(0, 0, 0).add(V(400, 0, -1200)), V(0, 1, 0))));
     this.player.obj.visible = true;
@@ -175,7 +177,8 @@ class Game {
   }
   restart(first) {
     for (const e of this.enemies) e.dispose();
-    this.enemies = []; this.bolts.clear(); this.fx.parts.clear(); this.fx.flashes.clear();
+    for (const f of this.flocks) f.dispose();
+    this.enemies = []; this.flocks = []; this.energy = 1; this.bolts.clear(); this.fx.parts.clear(); this.fx.flashes.clear();
     const sp = this.spawnPoint();
     this.player.reset(sp, new THREE.Quaternion().setFromRotationMatrix(tm.lookAt(sp, V(0, 0, 0), V(0, 1, 0))));
     this.camQ.copy(this.player.aim);
@@ -196,9 +199,15 @@ class Game {
   nextWave() {
     this.wave++;
     const n = this.wave, P = this.player;
-    const drones = Math.min(18, 3 + n * 2), fighters = n >= 2 ? Math.min(7, Math.floor(n * 0.75)) : 0;
+    const flocks = Math.min(3, 1 + Math.floor(n / 2)), size = Math.min(220, 70 + n * 25), fighters = n >= 2 ? Math.min(6, Math.floor(n * 0.6)) : 0, drones = 0;
     this.fireScale = Math.max(0.55, 1 - n * 0.05);
-    this.banner('WAVE ' + n, drones + fighters + ' contacts');
+    this.banner('WAVE ' + n, flocks > 1 ? flocks + ' swarms rising' : 'The swarm is rising');
+    for (let fi = 0; fi < flocks; fi++) {
+      const fromDark = fi % 2 === 0;
+      const dir = (fromDark ? tv.copy(this.nightPoint()).sub(P.pos).normalize() : P.forward.clone()).applyAxisAngle(V(0, 1, 0), (Math.random() - 0.5) * 1.2).normalize();
+      const c = P.pos.clone().addScaledVector(dir, 2400 + Math.random() * 1200);
+      this.flocks.push(new Flock(this.scene, size, c, { hue: [0.47, 0.53, 0.42][fi % 3], speed: 220 + n * 8, aggression: 0.8 + n * 0.12 }));
+    }
     this.sfx.play('insectoid', { vol: 0.55, rate: 0.85 });
     if (fighters) setTimeout(() => this.sfx.play('roar', { vol: 0.35, rate: 0.7, lp: 1800 }), 700);
     this.setWarp(false);
@@ -214,6 +223,15 @@ class Game {
       }
     }
   }
+  // a point inside the planet's shadow, closest to the battle (scene coords)
+  nightPoint() {
+    if (!this._night) {
+      const u = tv2.copy(ARENA).addScaledVector(SUN_DIR, -ARENA.dot(SUN_DIR)).normalize();
+      this._night = SUN_DIR.clone().multiplyScalar(-7000).addScaledVector(u, 4500).sub(ARENA);
+    }
+    return this._night;
+  }
+  sunlit(p) { return this.world.occludesSun(tv3.copy(p).add(ARENA)) ? 0 : 1; }
   spawn(type, pos) {
     if (this.state !== 'play') return;
     const def = ENEMIES[type];
@@ -270,6 +288,13 @@ class Game {
         if (e.hp <= 0) this.kill(e);
         return true;
       }
+      for (const f of this.flocks) {
+        const i = f.hitSegment(b.prev, b.p); if (i < 0) continue;
+        sparks(this.fx, b.p.clone(), b.v.clone().normalize().negate(), 4, new THREE.Color(0.6, 3, 2.4));
+        if (f.damage(i, b.dmg)) this.killMote(f, i); else this.sfx.play('shield_hit', { vol: 0.07, rate: 2.6, minGap: 0.05 });
+        this.hud.hit(!f.alive[i]);
+        return true;
+      }
     } else if (!this.player.dead && seg(this.player.pos, this.player.def.radius)) {
       this.hurt(b.dmg, b.v);
       return true;
@@ -306,6 +331,14 @@ class Game {
     this.shake = Math.max(this.shake, Math.min(0.5, 60 / Math.max(30, d)));
     e.dispose();
   }
+  killMote(f, i, quiet) {
+    const p = f.posOf(i, new THREE.Vector3()), v = f.velOf(i, new THREE.Vector3()).multiplyScalar(0.3);
+    f.kill(i);
+    this.kills++; this.score += 2 * Math.max(1, this.wave); $('#score').textContent = this.score;
+    explode(this.fx, p, 0.35, v, new THREE.Color(0.5, 2.2, 1.8));
+    const d = p.distanceTo(this.player.pos);
+    if (!quiet) this.sfx.play('alien_death', { vol: Math.min(0.5, 120 / Math.max(60, d)), rate: 1.6 + Math.random() * 0.4, pan: this.pan(p), minGap: 0.05 });
+  }
   die() {
     const P = this.player;
     P.dead = true; P.obj.visible = false;
@@ -325,7 +358,7 @@ class Game {
 
   setWarp(on) {
     if (on === !!this.warp) return;
-    if (on && this.enemies.some(e => !e.dead && e.pos.distanceTo(this.player.pos) < 1600)) { this.banner('', 'Too close to the swarm to cruise', 1.4); return; }
+    if (on && (this.enemies.some(e => !e.dead && e.pos.distanceTo(this.player.pos) < 1600) || this.flocks.some(f => f.center.distanceTo(this.player.pos) < 1400))) { this.banner('', 'Too close to the swarm to cruise', 1.4); return; }
     this.warp = on;
     if (on) { this.sfx.play('techrise', { vol: 0.5, rate: 0.8 }); this.sfx.play('vortex', { vol: 0.9, rate: 1.1 }); }
     else if (this.player.warpK > 0.2) { this.sfx.play('humdown', { vol: 0.5, rate: 0.9 }); this.shake = Math.max(this.shake, 0.35); }
@@ -334,7 +367,7 @@ class Game {
   railStep(dt) {
     const P = this.player, R = P.def.rail;
     this.railCool = Math.max(0, this.railCool - dt);
-    if (this.railHeld && this.railCool <= 0) {
+    if (this.railHeld && this.railCool <= 0 && (this.railK > 0 || this.energy >= 0.25)) {
       if (this.railK === 0) { this.railSnd = this.sfx.play('rail_charge', { vol: 0.5, jitter: 0 }); if (this.warp) this.setWarp(false); }
       this.railK += dt;
       const m = P.obj.localToWorld(tv2.set(0, -1.2, -13));
@@ -363,7 +396,11 @@ class Game {
     this.sfx.play('rail_fire', { vol: 0.75, rate: 0.85, jitter: 0.03 }); this.sfx.play('rail_fire2', { vol: 0.6, rate: 0.9 });
     this.shake = Math.max(this.shake, 0.7);
     P.vel.addScaledVector(dir, -25); // recoil
-    this.railCool = R.cool;
+    this.railCool = R.cool; this.energy = Math.max(0, this.energy - 0.25);
+    // the slug goes straight through the swarm
+    let pierced = 0;
+    for (const f of this.flocks) for (const i of f.lineHits(from, dir, ht, 4.5)) { this.killMote(f, i, pierced++ > 2); }
+    if (pierced) { this.hud.hit(true); this.sfx.play('boom2', { vol: 0.5, rate: 1.3 }); }
     if (hit) {
       hit.hp -= R.dmg; hit.hitT = 0.2;
       sparks(this.fx, to, dir.clone().negate(), 18, R.color.clone());
@@ -427,7 +464,8 @@ class Game {
     // ---- waves
     if (this.state === 'play') {
       this.enemies = this.enemies.filter(e => !e.dead);
-      if (this.enemies.length === 0) {
+      this.flocks = this.flocks.filter(f => !f.dead);
+      if (this.enemies.length === 0 && this.flocks.length === 0) {
         this.waveT -= dt;
         if (this.waveT <= 0) { this.nextWave(); this.waveT = 4; }
       }
@@ -439,6 +477,29 @@ class Game {
       if (this.state === 'play') e.update(dt, w);
       if (this.rocks.near(e.pos, e.def.radius * 0.5)) { e.hp = 0; this.kill(e); }
     }
+    // ---- the swarm
+    const fw = this._fw || (this._fw = {
+      player: P, sunlit: p => this.sunlit(p),
+      onRam: (i, f) => {
+        const p = f.posOf(i, new THREE.Vector3()), v = f.velOf(i, new THREE.Vector3());
+        f.kill(i); explode(this.fx, p, 0.3, v.clone().multiplyScalar(0.2), new THREE.Color(0.5, 2.2, 1.8));
+        this.energy = Math.max(0, this.energy - 0.035);
+        this.hurt(5, v);
+      },
+      onDie: (p, burnt) => { if (burnt) this.fx.flashes.add(p.clone(), { size: 6, grow: 1, life: 0.35, color: new THREE.Color(3, 1.6, 0.6) }); },
+    });
+    for (const f of this.flocks) { if (this.state === 'play') f.update(dt, fw); f.sync(); }
+    // ---- sunlight: the ship drinks it; the planet's shadow starves it
+    if (this.state === 'play') {
+      const lit = this.sunlit(P.pos);
+      this.light += (lit - this.light) * (1 - Math.exp(-1.6 * dt));
+      P.lightK = this.light;
+      this.energy = THREE.MathUtils.clamp(this.energy + (this.light * 0.06 - (1 - this.light) * 0.015) * dt, 0, 1);
+      const mood = this.audio.mood;
+      if (this.light < 0.3 && mood === 'light') { this.audio.setMood('shadow', 3); this.banner('NIGHTSIDE', 'No sun. The swarm is strong here', 3); }
+      else if (this.light > 0.75 && mood === 'shadow') { this.audio.setMood('light', 3); this.banner('SUNRISE', '', 2); }
+    }
+    this.world.sun.intensity = (this.sunI0 || 2.7) * (0.04 + 0.96 * this.light);
     // ---- target + lead pip
     this._tgtT = (this._tgtT || 0) - dt;
     if (this._tgtT <= 0) {
@@ -507,6 +568,7 @@ class Game {
         L.engine.set(play ? 0.22 + P.speedK * 0.12 + (P.boosting ? 0.18 : 0) + P.warpK * 0.25 : 0, 0.8 + P.speedK * 0.12 + (P.boosting ? 0.12 : 0) + P.warpK * 0.35);
         // the swarm's hum swells with how many of them are close
         let near = 0; for (const e of this.enemies) { const d = e.pos.distanceTo(P.pos); if (d < 1500) near += 1 - d / 1500; }
+        for (const f of this.flocks) { const d = Math.max(0, f.center.distanceTo(P.pos) - f.radius); if (d < 1500) near += (1 - d / 1500) * Math.min(6, f.alive_n / 20); }
         L.swarm.set(play ? Math.min(0.45, near * 0.07) : 0);
       }
       // close passes

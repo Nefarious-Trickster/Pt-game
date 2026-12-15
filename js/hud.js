@@ -46,6 +46,24 @@ export class Hud {
         x.beginPath(); x.moveTo(9, 0); x.lineTo(-5, -6); x.lineTo(-5, 6); x.closePath(); x.fill(); x.restore();
       }
     }
+    // swarms: a loose ring around each murmuration, an arrow when it's off screen
+    for (const f of g.flocks || []) {
+      if (f.dead) continue;
+      const s = this.proj(f.center, cam), dist = f.center.distanceTo(P.pos);
+      const on = !s.behind && s.x > 0 && s.x < W && s.y > 0 && s.y < H;
+      if (on) {
+        const r = Math.max(14, Math.min(H * 0.4, f.radius / Math.max(50, dist) * H * 0.9 / Math.tan(cam.fov * Math.PI / 360)));
+        x.strokeStyle = 'rgba(140,255,225,0.45)'; x.lineWidth = 1.2; x.setLineDash([3, 7]);
+        x.beginPath(); x.arc(s.x, s.y, r, 0, Math.PI * 2); x.stroke(); x.setLineDash([]);
+        x.fillStyle = 'rgba(160,255,230,0.8)'; x.font = '500 10.5px "IBM Plex Mono", monospace'; x.textAlign = 'center';
+        x.fillText(f.alive_n + '  ·  ' + (dist > 999 ? (dist / 1000).toFixed(1) + ' km' : Math.round(dist) + ' m'), s.x, s.y - r - 7);
+      } else {
+        let ax = s.nx, ay = -s.ny; if (s.behind) { ax = -ax; ay = -ay; }
+        const a = Math.atan2(ay, ax), px = cx + Math.cos(a) * R, py = cy + Math.sin(a) * R;
+        x.save(); x.translate(px, py); x.rotate(a); x.fillStyle = 'rgba(140,255,225,0.7)';
+        x.beginPath(); x.moveTo(11, 0); x.lineTo(-6, -8); x.lineTo(-6, 8); x.closePath(); x.fill(); x.restore();
+      }
+    }
     // lead pip on the target
     if (g.target && g.lead) {
       const s = this.proj(g.lead, cam);
@@ -81,6 +99,7 @@ export class Hud {
     bar(by, P.shield / P.def.shield, '#7fd6ff', 'SHIELD');
     bar(by + 11, P.hull / P.def.hull, P.hull < P.def.hull * 0.3 ? RED : '#f2efe6', 'HULL');
     bar(by + 22, P.boostE, P.boostLock > 0 ? RED : WARM, 'BOOST');
+    bar(by - 11, g.energy, g.light > 0.5 ? '#fff3c4' : 'rgba(255,243,196,0.45)', g.light > 0.5 ? 'LIGHT' : 'LIGHT  ·  SHADOW');
     // speed
     x.fillStyle = DIM; x.textAlign = 'left'; x.font = '500 11px "IBM Plex Mono", monospace';
     const sp = P.vel.length();
